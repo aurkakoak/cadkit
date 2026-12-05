@@ -8,7 +8,7 @@ import {
   shell,
 } from "electron";
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { writeFileSync, readFileSync, renameSync, mkdirSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
@@ -17,6 +17,14 @@ import { fileURLToPath } from "node:url";
 import chokidar from "chokidar";
 import { startBridge } from "./local-bridge.mjs";
 import { validateCommand } from "./control-schema.mjs";
+import {
+  describeAction,
+  isQuietMethod,
+  isReadOnlyMethod,
+  normalizeAuthor,
+  resolveActivityTarget,
+  summarizeResult,
+} from "./agent-activity.mjs";
 import { BuildCache } from "./build-cache.mjs";
 import { Renderer } from "./renderer.mjs";
 import { Slicer } from "./slicer.mjs";
@@ -49,6 +57,7 @@ let transitions = Promise.resolve();
 const rendererRequests = new Map();
 let rendererSequence = 0;
 const homeStatus = { phase: "idle", message: "Open a project to begin" };
+const AGENT_TAKE_OVER_MS = 10_000;
 
 function assertSession(session) {
   if (!session || active !== session || session.closed)
@@ -119,10 +128,10 @@ ipcMain.on("cadkit:control-result", (event, response) => {
   } else if (response.error) pending.reject(new Error(String(response.error)));
   else pending.resolve(response.result);
 });
-function dispatch(session, method, params) {
+function dispatch(session, method, params, meta = {}) {
   const result = session.commandQueue.then(async () => {
     assertSession(session);
-    const result = await executeTool(session, method, params);
+    const result = await executeTool(session, method, params, meta);
     assertSession(session);
     if (params?.revision && method !== "set_variants")
       checkRevision(session, params.revision);
@@ -132,10 +141,19 @@ function dispatch(session, method, params) {
   return result;
 }
 
-async function executeTool(session, method, raw) {
+async function executeTool(session, method, raw, meta = {}) {
   assertSession(session);
   const { snapshot, current, status, mechanicalReport, slicer } = session;
   const { projectDir, reference } = session.target;
+  const author = normalizeAuthor(meta.author);
+  const now = Date.now();
+  if (now < session.agentBlockedUntil && !isReadOnlyMethod(method, raw)) {
+    const secs = Math.max(
+      1,
+      Math.ceil((session.agentBlockedUntil - now) / 1000),
+    );
+    throw new Error(`User took over; retry in ${secs}s.`);
+  }
   if (
     !snapshot &&
     ![
@@ -146,8 +164,76 @@ async function executeTool(session, method, raw) {
     ].includes(method)
   )
     throw new Error("Build a project first");
-  const params = validateCommand(method, raw);
+  const { reason, ...params } = validateCommand(method, raw);
   if (params.revision) checkRevision(session, params.revision);
+  const quiet = isQuietMethod(method);
+  const activityId = ++session.agentSeq;
+  const label = describeAction(method, params, reason);
+  let target = quiet
+    ? { targetIds: [], point: null }
+    : resolveActivityTarget(snapshot, method, params);
+  if (quiet) {
+    publish(session, {
+      type: "agent-seen",
+      author,
+      time: Date.now(),
+    });
+  } else {
+    publish(session, {
+      type: "agent-activity",
+      id: activityId,
+      phase: "start",
+      author,
+      method,
+      label,
+      detail: "",
+      targetIds: target.targetIds,
+      point: target.point,
+      time: Date.now(),
+    });
+  }
+  try {
+    const result = await runTool(session, method, params);
+    if (!quiet) {
+      const nextSnapshot = session.snapshot ?? snapshot;
+      target = resolveActivityTarget(nextSnapshot, method, params, result);
+      publish(session, {
+        type: "agent-activity",
+        id: activityId,
+        phase: "done",
+        author,
+        method,
+        label,
+        detail: summarizeResult(method, result),
+        targetIds: target.targetIds,
+        point: target.point,
+        time: Date.now(),
+      });
+    }
+    return result;
+  } catch (error) {
+    if (!quiet) {
+      publish(session, {
+        type: "agent-activity",
+        id: activityId,
+        phase: "error",
+        author,
+        method,
+        label,
+        detail: String(error?.message ?? error),
+        targetIds: target.targetIds,
+        point: target.point,
+        time: Date.now(),
+      });
+    }
+    throw error;
+  }
+}
+
+async function runTool(session, method, params) {
+  assertSession(session);
+  const { snapshot, current, status, mechanicalReport, slicer } = session;
+  const { projectDir, reference } = session.target;
   if (method === "set_variants") {
     const next = await setVariants(session, params.selection);
     return {
@@ -166,11 +252,19 @@ async function executeTool(session, method, raw) {
       tree: snapshot.tree,
       components: snapshot.components,
       mechanics: snapshot.mechanics,
+      guides: snapshot.guides ?? [],
       performance: snapshot.performance,
       mechanicalReport,
       status,
       projectDir,
       reference,
+      agent: {
+        follow: session.agentFollow,
+        blockedUntil:
+          session.agentBlockedUntil > Date.now()
+            ? session.agentBlockedUntil
+            : 0,
+      },
     };
   }
   if (method === "mechanical_report") {
@@ -272,11 +366,35 @@ async function executeTool(session, method, raw) {
     const rect = params.target === "viewport" ? state.viewport : undefined;
     if (params.target === "viewport" && !rect)
       throw new Error("Viewport is not ready");
-    let image = await window.webContents.capturePage(rect);
+    await control(session, "set_capture_mode", { capturing: true });
+    let image;
+    try {
+      image = await window.webContents.capturePage(rect);
+    } finally {
+      await control(session, "set_capture_mode", { capturing: false }).catch(
+        () => {},
+      );
+    }
     if (image.isEmpty()) throw new Error("CadKit window could not be captured");
     if (image.getSize().width > params.max_width)
       image = image.resize({ width: params.max_width });
     return { data: image.toPNG().toString("base64"), mimeType: "image/png" };
+  }
+  if (
+    method === "camera" &&
+    !session.agentFollow &&
+    !isReadOnlyMethod("camera", params)
+  ) {
+    const ui = await control(session, "get_state");
+    return { ...ui, cameraApplied: false, followDisabled: true };
+  }
+  if (method === "present_review" && !session.agentFollow && params.focus) {
+    const ui = await control(session, method, { ...params, focus: false });
+    return { ...ui, focusApplied: false, followDisabled: true };
+  }
+  if (method === "select_connection" && !session.agentFollow && params.focus) {
+    const ui = await control(session, method, { ...params, focus: false });
+    return { ...ui, focusApplied: false, followDisabled: true };
   }
   if (method === "slicer_settings") return slicer.settings();
   if (method === "slice_parts" || method === "prepare_parts") {
@@ -734,6 +852,9 @@ async function activate(value) {
     queued: false,
     closed: false,
     commandQueue: Promise.resolve(),
+    agentFollow: true,
+    agentBlockedUntil: 0,
+    agentSeq: 0,
     watcher: undefined,
     bridge: undefined,
     slicer: undefined,
@@ -746,7 +867,7 @@ async function activate(value) {
     session.bridge = await startBridge(
       target.projectDir,
       target.reference,
-      (method, params) => dispatch(session, method, params),
+      (method, params, meta) => dispatch(session, method, params, meta),
     );
     await stopSession();
     active = session;
@@ -821,6 +942,9 @@ async function activate(value) {
     );
     session.watcher.on("all", (_event, file) => {
       if (active !== session || session.closed) return;
+      // Creating an export folder is not a source edit. Files added/removed
+      // inside a directory still produce their own filtered watcher events.
+      if (_event === "addDir" || _event === "unlinkDir") return;
       session.cache.invalidate();
       publish(session, {
         type: "status",
@@ -896,6 +1020,27 @@ handle("cadkit:choose-project", async () => {
 });
 handle("cadkit:open-project", (target) => transition(() => activate(target)));
 handle("cadkit:close-project", () => transition(closeProject));
+handle("cadkit:agent-follow", (enabled) => {
+  const session = requireSession();
+  session.agentFollow = Boolean(enabled);
+  const state = {
+    follow: session.agentFollow,
+    blockedUntil: session.agentBlockedUntil,
+  };
+  publish(session, { type: "agent-control", ...state });
+  return state;
+});
+handle("cadkit:agent-take-over", () => {
+  const session = requireSession();
+  session.agentFollow = false;
+  session.agentBlockedUntil = Date.now() + AGENT_TAKE_OVER_MS;
+  const state = {
+    follow: session.agentFollow,
+    blockedUntil: session.agentBlockedUntil,
+  };
+  publish(session, { type: "agent-control", ...state });
+  return state;
+});
 handle("cadkit:create-project", async (template) => {
   if (!["starter", "bracket"].includes(template))
     throw new Error("Unknown project template");
@@ -1147,6 +1292,60 @@ handle("cadkit:export", async (name, validation_override) => {
   return result;
 });
 
+handle("cadkit:export-guide", async (revision, guideId) => {
+  const session = requireSession();
+  checkRevision(session, revision);
+  if (session.status.phase !== "ready" || !session.current)
+    throw new Error("Wait for a successful current build before exporting");
+  if (!session.snapshot.guides?.some((g) => g.id === guideId))
+    throw new Error("Unknown assembly guide");
+  const selected = await dialog.showOpenDialog(window, {
+    title: "Export guide",
+    defaultPath: path.join(session.target.projectDir, "build"),
+    properties: ["openDirectory", "createDirectory"],
+  });
+  if (selected.canceled) return null;
+  checkRevision(session, revision);
+  if (session.status.phase !== "ready")
+    throw new Error("The model changed while choosing an export destination");
+  const result = await session.current.call("export_guide", {
+    revision,
+    document_revision: revision,
+    guide_id: guideId,
+    output_dir: path.join(
+      selected.filePaths[0],
+      "guide-" +
+        guideId.split("/").filter(Boolean).join("-") +
+        "-" +
+        createHash("sha256").update(guideId).digest("hex").slice(0, 8),
+    ),
+  });
+  checkRevision(session, revision);
+  const printWindow = new BrowserWindow({
+    show: false,
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      javascript: false,
+    },
+  });
+  try {
+    await printWindow.loadFile(result.html);
+    const pdf = await printWindow.webContents.printToPDF({
+      printBackground: true,
+      preferCSSPageSize: true,
+      pageSize: "A4",
+    });
+    checkRevision(session, revision);
+    const pdfPath = path.join(result.directory, "guide.pdf");
+    writeFileSync(pdfPath, pdf);
+    shell.showItemInFolder(pdfPath);
+    return { ...result, pdf: pdfPath };
+  } finally {
+    printWindow.destroy();
+  }
+});
+
 app
   .whenReady()
   .then(async () => {
@@ -1164,6 +1363,7 @@ app
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        backgroundThrottling: false,
       },
     });
     window.webContents.on("did-start-loading", () =>

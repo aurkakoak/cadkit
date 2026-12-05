@@ -42,6 +42,7 @@ parent assemblies compose it normally. See [Variants](../how-to/variants.md).
       members:
         - add
         - variant
+        - guide
         - fix
         - export_port
         - export_feature

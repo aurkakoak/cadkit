@@ -45,6 +45,9 @@ import "three-cad-viewer/css";
 import "./style.css";
 import { MotionPlayer } from "./motion";
 import { MotionPanel } from "./MotionPanel";
+import { GuidePanel } from "./GuidePanel";
+import { guideHidden } from "./guides";
+import type { Vector } from "./types";
 import { RenderPanel } from "./RenderPanel";
 import { SlicerPanel } from "./SlicerPanel";
 import { HomeScreen, ProjectOpener } from "./HomeScreen";
@@ -68,8 +71,17 @@ import {
 import { AnnotationCard, AnnotationMarkdown } from "./AnnotationCard";
 import { AnnotationEditor } from "./AnnotationEditor";
 import { annotationNodes } from "./annotations";
+import {
+  AgentHeaderControls,
+  AgentPresenceBar,
+  type AgentPresenceState,
+} from "./AgentPresence";
+import { defaultClipState, mergeClipCommand, sceneBounds } from "./clip";
 import { initialVisibility, isIsolated, visibilityReducer } from "./visibility";
 import type {
+  AgentActivityEntry,
+  AgentCursorState,
+  ClipState,
   Component,
   Measurement,
   Snapshot,
@@ -226,9 +238,27 @@ function ProjectWorkbench({
     phase: "building",
     message: "Starting CadQuery…",
   });
-  const [tab, setTab] = useState<"assembly" | "parts" | "connections">(
-    "assembly",
+  const [tab, setTab] = useState<
+    "assembly" | "parts" | "connections" | "guides"
+  >("assembly");
+  const [guideId, setGuideId] = useState("");
+  const [guideStepIndex, setGuideStepIndex] = useState(-1);
+  const [guideReplay, setGuideReplay] = useState(0);
+  const activeGuide =
+    tab === "guides"
+      ? (scene?.guides?.find((g) => g.id === guideId) ?? scene?.guides?.[0])
+      : undefined;
+  const guideStep = activeGuide?.steps[guideStepIndex] ?? null;
+  const guidePresentation = useMemo(
+    () =>
+      activeGuide
+        ? { guide: activeGuide, step: guideStep, replay: guideReplay }
+        : null,
+    [activeGuide, guideStep, guideReplay],
   );
+  useEffect(() => {
+    setGuideStepIndex(-1);
+  }, [scene?.revision]);
   const [search, setSearch] = useState("");
   const [visibility, dispatchVisibility] = useReducer(
     visibilityReducer,
@@ -268,22 +298,33 @@ function ProjectWorkbench({
       : selected;
   const hidden = useMemo(
     () =>
-      hardwareHidden(
-        scene?.components ?? [],
-        manualHidden,
-        hardwareView,
-        selectedHardwareIds,
-      ),
-    [scene, manualHidden, hardwareView, selectedHardwareIds],
+      activeGuide
+        ? guideHidden(scene?.components ?? [], activeGuide, guideStep)
+        : hardwareHidden(
+            scene?.components ?? [],
+            manualHidden,
+            hardwareView,
+            selectedHardwareIds,
+          ),
+    [
+      scene,
+      manualHidden,
+      hardwareView,
+      selectedHardwareIds,
+      activeGuide,
+      guideStep,
+    ],
   );
   const offsets = useMemo(
     () =>
-      previewOffsets(
-        scene?.components ?? [],
-        hardwareView,
-        selectedHardwareIds,
-      ),
-    [scene, hardwareView, selectedHardwareIds],
+      activeGuide
+        ? new Map<string, Vector>()
+        : previewOffsets(
+            scene?.components ?? [],
+            hardwareView,
+            selectedHardwareIds,
+          ),
+    [scene, hardwareView, selectedHardwareIds, activeGuide],
   );
   const motionPlayer = useMemo(
     () =>
@@ -304,7 +345,10 @@ function ProjectWorkbench({
       motionPlayer.dispose();
     };
   }, [motionPlayer]);
-  const previewActive = offsets.size > 0 || motionActive;
+  useEffect(() => {
+    if (activeGuide) motionPlayer?.reset();
+  }, [activeGuide, motionPlayer]);
+  const previewActive = offsets.size > 0 || motionActive || !!activeGuide;
   const [partName, setPartName] = useState<string | null>(null);
   const [measurement, setMeasurement] = useState<Measurement | null>(null);
   const [measuring, setMeasuring] = useState(false);
@@ -313,6 +357,10 @@ function ProjectWorkbench({
   const [exporting, setExporting] = useState(false);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [sectionView, setSectionView] = useState<SectionView | null>(null);
+  const [clip, setClip] = useState<ClipState>(() =>
+    defaultClipState(sceneBounds([]), "cutaway", false),
+  );
+  const clipInitialized = useRef(false);
   const [editingAnnotation, setEditingAnnotation] = useState<Annotation | null>(
     null,
   );
@@ -327,6 +375,17 @@ function ProjectWorkbench({
   });
   const [renderOpen, setRenderOpen] = useState(false);
   const [printParts, setPrintParts] = useState<string[] | null>(null);
+  const [agentSeen, setAgentSeen] = useState(false);
+  const [agentFollow, setAgentFollow] = useState(true);
+  const [agentBlockedUntil, setAgentBlockedUntil] = useState(0);
+  const [agentPresence, setAgentPresence] = useState<AgentPresenceState | null>(
+    null,
+  );
+  const [agentCursor, setAgentCursor] = useState<AgentCursorState | null>(null);
+  const [agentHistory, setAgentHistory] = useState<AgentActivityEntry[]>([]);
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [capturing, setCapturing] = useState(false);
+  const presenceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const viewportApi = useRef<ViewportApi | null>(null);
   const forcedMeasurement = useRef<Measurement | null>(null);
   const controlHandler = useRef<
@@ -360,6 +419,10 @@ function ProjectWorkbench({
     if (currentRevision.current === next.revision) return;
     currentRevision.current = next.revision;
     setScene(next);
+    if (!clipInitialized.current) {
+      clipInitialized.current = true;
+      setClip(defaultClipState(sceneBounds(next.components), "cutaway", false));
+    }
     setVariantSelection(next.project.variant_selection ?? {});
     setHardwareView((before) => ({ ...before, previewProgress: 0 }));
     setSelectedConnection((before) =>
@@ -397,6 +460,77 @@ function ProjectWorkbench({
         return;
       if (event.type === "scene") acceptScene(event.scene);
       if (event.type === "status") setStatus(event);
+      if (event.type === "agent-seen") setAgentSeen(true);
+      if (event.type === "agent-control") {
+        setAgentSeen(true);
+        setAgentFollow(event.follow);
+        setAgentBlockedUntil(event.blockedUntil);
+        if (!event.follow && event.blockedUntil > Date.now()) {
+          if (presenceTimer.current) {
+            clearTimeout(presenceTimer.current);
+            presenceTimer.current = null;
+          }
+          setAgentPresence(null);
+          setAgentCursor(null);
+        }
+      }
+      if (event.type === "agent-activity") {
+        setAgentSeen(true);
+        const entry: AgentActivityEntry = {
+          id: event.id,
+          phase: event.phase,
+          author: event.author,
+          method: event.method,
+          label: event.label,
+          detail: event.detail,
+          targetIds: event.targetIds,
+          point: event.point,
+          time: event.time,
+        };
+        setAgentHistory((before) => {
+          const idx = before.findIndex((item) => item.id === entry.id);
+          if (idx >= 0) {
+            const next = [...before];
+            next[idx] = entry;
+            return next;
+          }
+          return [...before.slice(-49), entry];
+        });
+        const isRunning = entry.phase === "start";
+        setAgentPresence({
+          id: entry.id,
+          author: entry.author,
+          label: entry.label,
+          detail: entry.detail,
+          active: isRunning,
+        });
+        if (entry.point) {
+          setAgentCursor({
+            author: entry.author,
+            label: entry.label,
+            anchor: entry.point,
+            active: isRunning,
+          });
+        } else {
+          setAgentCursor((before) =>
+            before && before.author === entry.author
+              ? { ...before, label: entry.label, active: isRunning }
+              : before,
+          );
+        }
+        if (presenceTimer.current) {
+          clearTimeout(presenceTimer.current);
+          presenceTimer.current = null;
+        }
+        if (!isRunning) {
+          const finishedId = entry.id;
+          presenceTimer.current = setTimeout(() => {
+            presenceTimer.current = null;
+            setAgentPresence((cur) => (cur?.id === finishedId ? null : cur));
+            setAgentCursor((cur) => (cur && !cur.active ? null : cur));
+          }, 4000);
+        }
+      }
     });
     window.cadkit
       .load()
@@ -411,6 +545,7 @@ function ProjectWorkbench({
       });
     return () => {
       live = false;
+      if (presenceTimer.current) clearTimeout(presenceTimer.current);
       off();
     };
   }, []);
@@ -468,6 +603,7 @@ function ProjectWorkbench({
   const resetHardwarePreview = () =>
     setHardwareView((before) => ({ ...before, previewProgress: 0 }));
   const resetPreview = () => {
+    if (activeGuide) setTab("assembly");
     resetHardwarePreview();
     motionPlayer?.reset();
   };
@@ -652,12 +788,21 @@ function ProjectWorkbench({
     selectedConnection,
     selectedConnectionDetails: connection ?? null,
     hardwareView,
+    guide: activeGuide
+      ? {
+          id: activeGuide.id,
+          step: guideStep?.id ?? null,
+          index: guideStepIndex,
+        }
+      : null,
     presentation: {
-      pose: motionActive
-        ? "motion-preview"
-        : previewActive
-          ? "hardware-preview"
-          : "installed",
+      pose: activeGuide
+        ? "assembly-guide"
+        : motionActive
+          ? "motion-preview"
+          : previewActive
+            ? "hardware-preview"
+            : "installed",
       jointPositions: motionPlayer?.getSnapshot().values ?? {},
       measurementFrame: "installed",
       offsetIds: [...offsets.keys()],
@@ -684,9 +829,94 @@ function ProjectWorkbench({
     measuring,
     measureError,
     camera: viewportApi.current?.camera() ?? null,
+    clip,
     viewport: viewportApi.current?.rectangle() ?? null,
   });
+  const setFollow = (enabled: boolean) => {
+    setAgentFollow(enabled);
+    void window.cadkit
+      .setAgentFollow(enabled)
+      .then((state) => {
+        setAgentFollow(state.follow);
+        setAgentBlockedUntil(state.blockedUntil);
+      })
+      .catch(() => {});
+  };
+  const takeOver = () => {
+    if (presenceTimer.current) {
+      clearTimeout(presenceTimer.current);
+      presenceTimer.current = null;
+    }
+    setAgentPresence(null);
+    setAgentCursor(null);
+    setAgentFollow(false);
+    void window.cadkit
+      .takeOverAgent()
+      .then((state) => {
+        setAgentFollow(state.follow);
+        setAgentBlockedUntil(state.blockedUntil);
+      })
+      .catch(() => {});
+  };
+  const focusActivityEntry = (entry: AgentActivityEntry) => {
+    if (!scene || !entry.targetIds.length) return;
+    const valid = entry.targetIds.filter((id) =>
+      scene.components.some((c) => c.id === id),
+    );
+    if (!valid.length) return;
+    dispatchVisibility({ type: "show", ids: valid });
+    setHighlights({ ids: valid, color: "#9c82f8" });
+    viewportApi.current?.focus(valid);
+  };
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      )
+        return;
+      if (editingAnnotation || renderOpen || printParts || exportReview) return;
+      if (activityOpen) {
+        setActivityOpen(false);
+        return;
+      }
+      if (agentPresence) takeOver();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    activityOpen,
+    agentPresence,
+    editingAnnotation,
+    renderOpen,
+    printParts,
+    exportReview,
+  ]);
+
+  const waitForFrame = () =>
+    new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(fallback);
+        resolve();
+      };
+      const fallback = setTimeout(finish, 80);
+      requestAnimationFrame(() => requestAnimationFrame(finish));
+    });
+
   controlHandler.current = async ({ method, params }) => {
+    if (method === "set_capture_mode") {
+      flushSync(() => setCapturing(Boolean(params?.capturing)));
+      await waitForFrame();
+      return { capturing: Boolean(params?.capturing) };
+    }
     if (!scene) throw new Error("Build a project first");
     if (params.revision && params.revision !== scene.revision)
       throw new Error("Stale view revision; read get_state again");
@@ -709,6 +939,29 @@ function ProjectWorkbench({
       ),
     ];
     if (method === "get_state") return uiState();
+    if (method === "show_guide") {
+      const guide = scene.guides?.find((g) => g.id === params.guide);
+      if (!guide) throw new Error("Unknown assembly guide");
+      const index =
+        params.step == null
+          ? -1
+          : guide.steps.findIndex((s) => s.id === params.step);
+      if (params.step != null && index < 0)
+        throw new Error("Unknown assembly step");
+      setGuideId(guide.id);
+      setGuideStepIndex(index);
+      setGuideReplay((n) => n + 1);
+      setTab("guides");
+      return {
+        revision: scene.revision,
+        guide: guide.id,
+        step: guide.steps[index] ?? null,
+      };
+    }
+    if (method === "close_guide") {
+      setTab("assembly");
+      return { closed: true };
+    }
     if (method === "inspect") {
       if (
         params.part &&
@@ -826,6 +1079,15 @@ function ProjectWorkbench({
     } else if (method === "camera") {
       if (!viewportApi.current) throw new Error("Viewport is loading");
       viewportApi.current.camera(params);
+    } else if (method === "clip") {
+      const nextClip = mergeClipCommand(
+        clip,
+        params,
+        sceneBounds(scene.components),
+      );
+      flushSync(() => setClip(nextClip));
+      await waitForFrame();
+      return { ...uiState(), clip: nextClip };
     } else if (method === "show_measurement") {
       if (previewActive)
         throw new Error("Return to the installed pose before measuring");
@@ -904,9 +1166,7 @@ function ProjectWorkbench({
       );
     } else throw new Error(`Unknown view operation: ${method}`);
     // Wait for React, viewer effects and the compositor before acknowledging.
-    await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-    );
+    await waitForFrame();
     return controlHandler.current({ method: "get_state", params: {} });
   };
 
@@ -1212,6 +1472,17 @@ function ProjectWorkbench({
           <span className="watch-label" title="Watching source">
             <span className="live-dot" />
           </span>
+          <AgentHeaderControls
+            seen={agentSeen}
+            follow={agentFollow}
+            blockedUntil={agentBlockedUntil}
+            entries={agentHistory}
+            open={activityOpen}
+            onOpenChange={setActivityOpen}
+            onFollow={setFollow}
+            onSelectEntry={focusActivityEntry}
+            onClearHistory={() => setAgentHistory([])}
+          />
           <button
             className="icon-button"
             title="Copy MCP connection config"
@@ -1270,7 +1541,7 @@ function ProjectWorkbench({
         </div>
       </header>
       <div
-        className={`workspace${inspectorOpen ? "" : " inspector-collapsed"}`}
+        className={`workspace${inspectorOpen && !activeGuide ? "" : " inspector-collapsed"}`}
       >
         <aside className="navigator">
           <div className="panel-heading">
@@ -1303,18 +1574,42 @@ function ProjectWorkbench({
               <Link2 size={15} />
               <span className="connections-tab-label">Connections</span>
             </button>
+            {!!scene?.guides?.length && (
+              <button
+                className={tab === "guides" ? "active" : ""}
+                onClick={() => setTab("guides")}
+              >
+                Guides
+              </button>
+            )}
           </div>
-          <div className="search">
-            <Search size={14} />
-            <input
-              aria-label="Search objects and parts"
-              placeholder="Search…"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-            <kbd>⌕</kbd>
-          </div>
+          {tab !== "guides" && (
+            <div className="search">
+              <Search size={14} />
+              <input
+                aria-label="Search objects and parts"
+                placeholder="Search…"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+              <kbd>⌕</kbd>
+            </div>
+          )}
           <div className="navigation-content">
+            {scene && activeGuide && (
+              <GuidePanel
+                key={scene.revision}
+                scene={scene}
+                guide={activeGuide}
+                stepIndex={guideStepIndex}
+                onGuide={(id) => {
+                  setGuideId(id);
+                  setGuideStepIndex(-1);
+                }}
+                onStep={setGuideStepIndex}
+                onReplay={() => setGuideReplay((n) => n + 1)}
+              />
+            )}
             {scene && tab === "assembly" && tree(scene.tree)}
             {scene && tab === "connections" && (
               <ConnectionsPanel
@@ -1375,7 +1670,7 @@ function ProjectWorkbench({
               </div>
             )}
           </div>
-          {scene && (
+          {scene && !activeGuide && (
             <HardwareControls
               view={hardwareView}
               count={scene.components.filter(isHardware).length}
@@ -1394,6 +1689,7 @@ function ProjectWorkbench({
             </span>
             <button
               onClick={() => {
+                if (activeGuide) setTab("assembly");
                 dispatchVisibility({ type: "showAll" });
                 setHardwareView((before) => ({ ...before, mode: "all" }));
               }}
@@ -1403,22 +1699,31 @@ function ProjectWorkbench({
           </div>
         </aside>
         <main className="canvas-panel">
-          <button
-            className="inspector-toggle"
-            aria-label={
-              inspectorOpen ? "Collapse inspector" : "Expand inspector"
-            }
-            title={inspectorOpen ? "Collapse inspector" : "Expand inspector"}
-            aria-expanded={inspectorOpen}
-            aria-controls="inspector-panel"
-            onClick={toggleInspector}
-          >
-            {inspectorOpen ? (
-              <ChevronRight size={16} />
-            ) : (
-              <ChevronLeft size={16} />
-            )}
-          </button>
+          <AgentPresenceBar
+            presence={agentPresence}
+            follow={agentFollow}
+            hidden={capturing}
+            onFollow={setFollow}
+            onTakeOver={takeOver}
+          />
+          {!activeGuide && (
+            <button
+              className="inspector-toggle"
+              aria-label={
+                inspectorOpen ? "Collapse inspector" : "Expand inspector"
+              }
+              title={inspectorOpen ? "Collapse inspector" : "Expand inspector"}
+              aria-expanded={inspectorOpen}
+              aria-controls="inspector-panel"
+              onClick={toggleInspector}
+            >
+              {inspectorOpen ? (
+                <ChevronRight size={16} />
+              ) : (
+                <ChevronLeft size={16} />
+              )}
+            </button>
+          )}
           {scene ? (
             <Suspense
               fallback={
@@ -1439,8 +1744,9 @@ function ProjectWorkbench({
                 selected={selected}
                 measurement={previewActive ? null : measurement}
                 previewOffsets={offsets}
-                motionPlayer={motionPlayer}
-                motionActive={motionActive}
+                motionPlayer={activeGuide ? null : motionPlayer}
+                motionActive={!activeGuide && motionActive}
+                guide={guidePresentation}
                 onResetPreview={resetPreview}
                 connectionGuides={
                   !motionActive && connection && "origin" in connection
@@ -1449,11 +1755,22 @@ function ProjectWorkbench({
                       ? connection.sites
                       : []
                 }
-                annotations={motionActive ? [] : annotations}
+                annotations={motionActive || activeGuide ? [] : annotations}
+                agentCursor={motionActive || activeGuide ? null : agentCursor}
+                hideAgentOverlay={capturing}
+                clip={clip}
+                onClipChange={setClip}
                 highlights={
-                  motionActive
-                    ? { ids: [], color: highlights.color }
-                    : highlights
+                  activeGuide
+                    ? {
+                        ids: (guideStep?.active ?? []).filter(
+                          (id) => !hidden.has(id),
+                        ),
+                        color: "#f1c789",
+                      }
+                    : motionActive
+                      ? { ids: [], color: highlights.color }
+                      : highlights
                 }
                 api={viewportApi}
                 onClearAnnotations={() => setAnnotations([])}
@@ -1527,7 +1844,7 @@ function ProjectWorkbench({
         <aside
           id="inspector-panel"
           className="inspector"
-          hidden={!inspectorOpen}
+          hidden={!inspectorOpen || !!activeGuide}
         >
           <div className="panel-heading">
             <span>INSPECTOR</span>
@@ -1554,7 +1871,7 @@ function ProjectWorkbench({
             )}
           </div>
           <div className="inspector-content">
-            {motionPlayer && (
+            {motionPlayer && !activeGuide && (
               <MotionPanel
                 player={motionPlayer}
                 onStart={resetHardwarePreview}

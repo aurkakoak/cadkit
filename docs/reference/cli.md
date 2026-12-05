@@ -66,6 +66,14 @@ hardware. It does not add uninstalled coupons or change manufacturing quantities
 `blender` reads an existing render manifest. It does not accept the three
 assembly-view flags; generate the intended assets with `render-assets` first.
 
+## Assembly guides
+
+`cadkit guide` lists code-defined guides as JSON without building geometry.
+`cadkit guide GUIDE_ID --output-dir build/guide` exports printable HTML, native
+hidden-line SVG drawings and a JSON manifest. It uses the project's default pose.
+The desktop's **Guides → Print** also creates a PDF. See
+[authoring assembly guides](../how-to/assembly-guides.md).
+
 ## Slicing
 
 Prefer a build manifest so the slicer consumes the exact validated artifact set:

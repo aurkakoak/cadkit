@@ -14,3 +14,5 @@ __all__ = [*_design_exports, "Project", "Parameter", "Check", "Joint", "Interfac
 
 from .variants import Variant, Variants
 __all__ += ["Variant", "Variants"]
+from .guides import AssemblyGuide, GuideStep
+__all__ += ["AssemblyGuide", "GuideStep"]

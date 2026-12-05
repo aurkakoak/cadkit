@@ -67,6 +67,9 @@ def main(argv=None, *, project=None):
     sub.add_parser("doctor", help="report installed tools without starting a GUI")
     sub.add_parser("mechanics", help="resolved joints, interfaces, fastenings and hardware BOM")
     sub.add_parser("bom", help="hardware bill of materials from located fastenings")
+    guide = sub.add_parser("guide", help="list guides as JSON or export printable HTML and SVG drawings")
+    guide.add_argument("guide_id", nargs="?", help="guide ID from describe or guide")
+    guide.add_argument("--output-dir", type=Path, default=Path("build/guide"))
     mechanical = sub.add_parser("validate-assembly", help="scan installed collisions and validate declared mechanical relationships")
     mechanical.add_argument("--parts", nargs="+", help="review a print set in complete assembly context")
     mechanical.add_argument("--no-collision-scan", action="store_true", help="only declared checks; automatic collision coverage remains unverified")
@@ -204,6 +207,12 @@ def main(argv=None, *, project=None):
             project = load_project(args.project, selection)
         else:
             project = select_variants(project, selection)
+        if args.command == "guide":
+            from .guide_export import export_guide
+            result = (export_guide(project, args.guide_id, args.output_dir) if args.guide_id else
+                      project.guide_descriptions() if hasattr(project, "guide_descriptions") else [])
+            print(json.dumps(result, indent=2))
+            return 0
         if args.command in {"mechanics", "bom"}:
             descriptions = project.mechanical_descriptions(assembly=project.get_assembly())
             print(json.dumps(descriptions["hardware_bom"] if args.command == "bom" else descriptions, indent=2))

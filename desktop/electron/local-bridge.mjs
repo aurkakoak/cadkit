@@ -33,7 +33,7 @@ export async function connectionFile(projectDir, reference) {
   return path.join(root, `${key}.json`);
 }
 
-export async function callApp(file, method, params = {}) {
+export async function callApp(file, method, params = {}, meta = {}) {
   let config;
   try {
     config = JSON.parse(await readFile(file, "utf8"));
@@ -50,7 +50,12 @@ export async function callApp(file, method, params = {}) {
     );
     socket.on("connect", () =>
       socket.write(
-        JSON.stringify({ token: config.token, method, params }) + "\n",
+        JSON.stringify({
+          token: config.token,
+          method,
+          params,
+          ...(meta?.author ? { author: String(meta.author) } : {}),
+        }) + "\n",
       ),
     );
     socket.on("data", (chunk) => {
@@ -122,7 +127,9 @@ export async function startBridge(projectDir, reference, execute) {
           !timingSafeEqual(supplied, expected)
         )
           throw new Error("Unauthorized");
-        const result = await execute(request.method, request.params);
+        const result = await execute(request.method, request.params, {
+          author: request.author,
+        });
         socket.end(JSON.stringify({ result }) + "\n");
       } catch (error) {
         socket.end(JSON.stringify({ error: error.message }) + "\n");

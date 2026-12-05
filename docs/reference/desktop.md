@@ -124,6 +124,36 @@ Return hardware `previewProgress` to zero for installed-geometry measurements.
 The preview is presentation, not a proof of an insertion path. Report status
 and its limits are defined in [mechanical validation](mechanics.md).
 
+## Assembly guides
+
+Guides attached to the main assembly or nested assemblies appear in **Guides**.
+Select steps or play the sequence; **Print** exports PDF, HTML and SVG drawings.
+The viewer reveals parts in installed positions, preserving the model geometry.
+
+| Tool | Arguments | Behavior |
+| --- | --- | --- |
+| `show_guide` | `revision`, `guide`, optional `step` | Select a guide and step ID from `get_state.guides`; omit step for preparation |
+| `close_guide` | `{}` | Leave the guide and restore normal visibility |
+
+See [assembly guides](../how-to/assembly-guides.md) for the code contract and
+print export. `get_state.guide` identifies the active guide and step.
+
+## 3D cutaway and live agent presence
+
+Use **3D cutaway** in the viewport toolbar (or the `clip` MCP tool) for live
+stencil-capped 3D clipping without modifying model geometry. `mode: "cutaway"`
+cuts a 90° corner quadrant (intersection of active planes); `mode: "slice"`
+cuts half-spaces (union). `caps` toggles solid object-colored cut faces.
+
+| Tool | Arguments | Behavior |
+| --- | --- | --- |
+| `clip` | optional `enabled`, `mode` (`cutaway` \| `slice`), `caps`, `x`/`y`/`z` (`{enabled, offset, flip}`) | Configure live 3D cutaway or clipping planes in world mm; omit arguments to read `get_state.clip` |
+
+Every MCP tool also accepts an optional short `reason` string (≤ 80 chars)
+displayed on the live 3D agent cursor, viewport presence strip, and **Activity**
+popover. **Follow** pauses agent camera moves; **Take over** (`Esc`) pauses
+view-mutating agent calls for 10 s while keeping read-only queries responsive.
+
 ## Slicing tools
 
 | Tool | Arguments | Behavior |
