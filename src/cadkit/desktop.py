@@ -296,8 +296,17 @@ class Session:
             "tree": tree,
             "components": list(self.metadata.values()),
             "mechanics": mechanics,
+            "guides": description.get("guides", []),
             "shapes": visuals,
         }
+
+    def export_guide(self, revision, guide_id, output_dir, document_revision=None):
+        if revision != self.revision:
+            raise ValueError("This request belongs to an older build")
+        from .guide_export import export_guide
+        self.scene()
+        return export_guide(self.project, guide_id, output_dir, assembly=self.assembly,
+                            revision=document_revision or revision)
 
     def section_view(self, revision, ids, plane="XY", mode="section", offset=0, tolerance=0.05):
         if revision != self.revision:
@@ -467,7 +476,7 @@ def main():
             try:
                 request = json.loads(line)
                 method = request["method"]
-                if method not in {"scene", "measure", "section_view", "export_part", "export_parts", "mechanical_report", "render_assets"}:
+                if method not in {"scene", "measure", "section_view", "export_part", "export_parts", "export_guide", "mechanical_report", "render_assets"}:
                     raise ValueError(f"Unknown method: {method}")
                 if method == "scene":
                     # Keep the Python Session's expanded arrays for inspection;

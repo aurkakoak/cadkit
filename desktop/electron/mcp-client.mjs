@@ -13,7 +13,11 @@ const option = (name, fallback) => {
   if (!args[index + 1]) throw new Error(`Missing value for ${name}`);
   return args.splice(index, 2)[1];
 };
-const client = new Client({ name: "cadkit-command", version: "1.0.0" });
+const agent = option("--agent", process.env.CADKIT_AGENT_NAME || "");
+const client = new Client({
+  name: agent || "cadkit-command",
+  version: "1.0.0",
+});
 let target;
 try {
   const projectDir = option("--project-dir", process.cwd());
@@ -23,7 +27,7 @@ try {
   const [name, json = "{}"] = args;
   if (!name || args.length > 2)
     throw new Error(
-      "Usage: node mcp-client.mjs [--project-dir DIR] [--project module:PROJECT] [--output FILE] doctor|tools|TOOL [JSON]",
+      "Usage: node mcp-client.mjs [--project-dir DIR] [--project module:PROJECT] [--agent NAME] [--output FILE] doctor|tools|TOOL [JSON]",
     );
   const params = JSON.parse(json);
   if (name === "screenshot" && !output)

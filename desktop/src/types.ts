@@ -11,6 +11,30 @@ export interface RenderJob {
 import type { Shapes, decodeInstancedFormat } from "three-cad-viewer";
 export type Theme = "dark" | "light";
 export type Vector = [number, number, number];
+export interface GuideStep {
+  id: string;
+  title: string;
+  instruction: string;
+  add: string[];
+  fasten: string[];
+  focus: string[];
+  checks: string[];
+  view: "iso" | "front" | "rear" | "left" | "right" | "top" | "bottom";
+  installed: string[];
+  visible: string[];
+  active: string[];
+  hardware: HardwareBomItem[];
+}
+export interface AssemblyGuide {
+  schema_version: number;
+  id: string;
+  title: string;
+  preparation: string[];
+  tools: string[];
+  initial: string[];
+  steps: GuideStep[];
+  frame: { origin: Vector; x: Vector; z: Vector };
+}
 export interface SectionView {
   revision: string;
   mode: "section" | "projection";
@@ -44,6 +68,27 @@ export interface CameraCommand {
   fit?: boolean;
   zoom?: number;
   pose?: CameraPose;
+}
+export interface ClipPlane {
+  enabled: boolean;
+  offset: number;
+  flip: boolean;
+}
+export interface ClipState {
+  enabled: boolean;
+  mode: "slice" | "cutaway";
+  caps: boolean;
+  x: ClipPlane;
+  y: ClipPlane;
+  z: ClipPlane;
+}
+export interface ClipCommand {
+  enabled?: boolean;
+  mode?: "slice" | "cutaway";
+  caps?: boolean;
+  x?: Partial<ClipPlane>;
+  y?: Partial<ClipPlane>;
+  z?: Partial<ClipPlane>;
 }
 export interface ViewportApi {
   camera(params?: CameraCommand): unknown;
@@ -170,6 +215,7 @@ export interface BuildPerformance extends Partial<ViewportTimings> {
   activation_seconds?: number;
 }
 export interface Snapshot {
+  guides?: AssemblyGuide[];
   revision: string;
   shapes: Shapes | Parameters<typeof decodeInstancedFormat>[0];
   tree: Assembly;
@@ -239,13 +285,37 @@ export interface LauncherState {
   active: ProjectSession | null;
   recents: RecentProject[];
 }
+export interface AgentControlState {
+  follow: boolean;
+  blockedUntil: number;
+}
+export interface AgentActivityEntry {
+  id: number;
+  phase: "start" | "done" | "error";
+  author: string;
+  method: string;
+  label: string;
+  detail: string;
+  targetIds: string[];
+  point: Vector | null;
+  time: number;
+}
+export interface AgentCursorState {
+  author: string;
+  label: string;
+  anchor: Vector;
+  active: boolean;
+}
 export type AppEvent =
   | ({ type: "status"; sessionId?: string } & Status)
   | { type: "scene"; scene: Snapshot; sessionId?: string }
   | { type: "render"; job: RenderJob; sessionId?: string }
   | { type: "slice"; job: SliceJob; sessionId?: string }
   | { type: "launcher"; state: LauncherState }
-  | { type: "open-project"; choice?: ProjectChoice };
+  | { type: "open-project"; choice?: ProjectChoice }
+  | { type: "agent-seen"; author: string; time: number; sessionId?: string }
+  | ({ type: "agent-control"; sessionId?: string } & AgentControlState)
+  | ({ type: "agent-activity"; sessionId?: string } & AgentActivityEntry);
 declare global {
   interface Window {
     cadkit: {
@@ -289,6 +359,10 @@ declare global {
         name: string,
         validation_override?: string,
       ): Promise<unknown | null>;
+      exportGuide(
+        revision: string,
+        guideId: string,
+      ): Promise<{ pdf: string } | null>;
       mechanicalReport(params: {
         revision: string;
         parts?: string[];
@@ -304,6 +378,8 @@ declare global {
       slicerAction(method: string, params: object): Promise<any>;
       revealSlice(id: string): Promise<string>;
       copyMcpConfig(): Promise<{ copied: boolean }>;
+      setAgentFollow(enabled: boolean): Promise<AgentControlState>;
+      takeOverAgent(): Promise<AgentControlState>;
       onControl(
         callback: (request: {
           method: string;

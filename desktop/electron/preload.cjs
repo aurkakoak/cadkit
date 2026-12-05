@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld("cadkit", {
     ipcRenderer.invoke("cadkit:mechanical-report", params),
   exportPart: (name, validation_override) =>
     ipcRenderer.invoke("cadkit:export", name, validation_override),
+  exportGuide: (revision, guideId) =>
+    ipcRenderer.invoke("cadkit:export-guide", revision, guideId),
   openLink: (url) => ipcRenderer.invoke("cadkit:open-link", url),
   renderAction: (action, params) =>
     ipcRenderer.invoke("cadkit:render-action", action, params),
@@ -35,6 +37,9 @@ contextBridge.exposeInMainWorld("cadkit", {
     ipcRenderer.invoke("cadkit:slicer-action", method, params),
   revealSlice: (id) => ipcRenderer.invoke("cadkit:slicer-reveal", id),
   copyMcpConfig: () => ipcRenderer.invoke("cadkit:mcp-config"),
+  setAgentFollow: (enabled) =>
+    ipcRenderer.invoke("cadkit:agent-follow", enabled),
+  takeOverAgent: () => ipcRenderer.invoke("cadkit:agent-take-over"),
   onControl: (callback) => {
     const listener = async (_event, request) => {
       try {

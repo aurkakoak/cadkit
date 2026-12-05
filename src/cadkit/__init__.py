@@ -1,6 +1,6 @@
 """Tools for building, inspecting, and fabricating CadQuery projects."""
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 from .design import *
 from .design import __all__ as _design_exports
 from .design.assembly import Project
@@ -14,3 +14,5 @@ __all__ = [*_design_exports, "Project", "Parameter", "Check", "Joint", "Interfac
 
 from .variants import Variant, Variants
 __all__ += ["Variant", "Variants"]
+from .guides import AssemblyGuide, GuideStep
+__all__ += ["AssemblyGuide", "GuideStep"]

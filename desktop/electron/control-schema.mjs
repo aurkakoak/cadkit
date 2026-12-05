@@ -17,6 +17,20 @@ const color = z
   .regex(/^#[0-9a-fA-F]{6}$/)
   .default("#f1c789");
 const conceptKind = z.enum(["joint", "interface", "fastening"]);
+const clipPlane = z.object({
+  enabled: z.boolean().optional(),
+  offset: z.number().finite().optional(),
+  flip: z.boolean().optional(),
+});
+const reason = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .optional()
+  .describe(
+    "Optional short status label shown on the live AI cursor and presence bar.",
+  );
 const validationOverride = z
   .string()
   .trim()
@@ -26,7 +40,21 @@ const validationOverride = z
   .describe(
     "Explicit reason for exporting despite assembly failures; saved with the artifact report. Read mechanical_report first.",
   );
-export const definitions = {
+const rawDefinitions = {
+  show_guide: {
+    description:
+      "Open an assembly guide from get_state.guides. Omit step to show preparation; otherwise use a step ID. CadKit controls visibility, framing and reveal animation. Does not change assembly geometry.",
+    schema: z.object({
+      revision,
+      guide: z.string().min(1),
+      step: z.string().min(1).optional(),
+    }),
+  },
+  close_guide: {
+    description:
+      "Return from the assembly guide to the model, restoring normal visibility.",
+    schema: z.object({}),
+  },
   present_review: {
     description:
       "Present concise findings as attached notes in the model and assembly tree. Upserts only the supplied note IDs, preserves other notes and selection, highlights participants, and optionally reveals and frames them. All targets are validated before changing the view. Prefer this for a visual design review; use annotate for free coordinate arrows.",
@@ -73,6 +101,18 @@ export const definitions = {
     description:
       "Close the 2D review view, preserving notes, camera and selection.",
     schema: z.object({}),
+  },
+  clip: {
+    description:
+      "Configure live 3D clipping planes or a 90-degree corner cutaway in the viewport. Does not modify model geometry. Pass enabled=false to turn off; omit arguments to read the current clip state. mode='cutaway' removes one corner quadrant (intersection of active planes); mode='slice' cuts half-spaces (union). Each axis plane uses world mm offset; flip=false keeps <= offset, flip=true keeps >= offset.",
+    schema: z.object({
+      enabled: z.boolean().optional(),
+      mode: z.enum(["slice", "cutaway"]).optional(),
+      caps: z.boolean().optional(),
+      x: clipPlane.optional(),
+      y: clipPlane.optional(),
+      z: clipPlane.optional(),
+    }),
   },
   set_variants: {
     description:
@@ -276,6 +316,13 @@ export const definitions = {
     schema: z.object({ id: z.string() }),
   },
 };
+
+export const definitions = Object.fromEntries(
+  Object.entries(rawDefinitions).map(([name, def]) => [
+    name,
+    { ...def, schema: def.schema.extend({ reason }) },
+  ]),
+);
 
 export function validateCommand(method, params) {
   const definition = definitions[method];

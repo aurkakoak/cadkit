@@ -218,6 +218,21 @@ class Assembly:
         self._interfaces = {}
         self._access = {}
         self._variant_choices = {}
+        self._guide = None
+
+    def guide(self, guide):
+        """Attach code-defined assembly instructions; nested guides are discovered automatically.
+
+        References in an AssemblyGuide are relative leaf and fastening paths.
+        CadKit validates coverage/order and owns playback and printable drawings.
+        """
+        from ..guides import AssemblyGuide
+        if not isinstance(guide, AssemblyGuide):
+            raise TypeError("Use an AssemblyGuide")
+        if self._guide is not None:
+            raise ValueError("Assembly already has a guide")
+        self._guide = guide
+        return guide
 
     def variant(self, key, choice, *, selected=None):
         """Declare and resolve a choice owned by this assembly's tree row.
@@ -996,6 +1011,7 @@ class Assembly:
     def describe(self):
         self._motion_index()  # Reject recursive authoring before recursing below.
         return {"schema_version": 1, "name": self.name, "kind": "assembly",
+                "guide": self._guide.describe() if self._guide else None,
                 "instances": {name: {"definition": instance.part.describe(), "group": instance.group}
                               for name, instance in self._instances.items()},
                 "fixed": {name: frame.describe() for name, frame in self._fixed.items()},
@@ -1036,6 +1052,7 @@ class Assembly:
             raise ValueError("Recursive assembly cycle")
         frozen = Assembly(self.name)
         frozen._variant_choices = dict(self._variant_choices)
+        frozen._guide = self._guide
         replacements = {}
         for name, instance in self._instances.items():
             definition = instance.part._snapshot((*ancestors, id(self))) if isinstance(instance.part, Assembly) else instance.part
@@ -1333,6 +1350,8 @@ class Project(ProjectRecord):
         if (self._extra_joints or self._extra_interfaces or self._extra_fastenings) and definition._motion_index():
             raise ValueError("Explicit installed contracts require a static assembly; bind moving mechanics to features")
         resolution = definition._resolve(pose=pose)
+        from ..guides import resolve_guides
+        resolve_guides(resolution)
         counts = Counter(id(i.part) for i, _ in resolution.leaves.values() if isinstance(i.part, Part))
         identities = {}
         def register(part):
@@ -1440,7 +1459,13 @@ class Project(ProjectRecord):
 
     def describe(self):
         return {**super().describe(), "design": self._definition.describe(), "pose": dict(self._default_pose),
+                "guides": self.guide_descriptions(),
                 "purchased_bom": self._definition.purchased_bom()}
+
+    def guide_descriptions(self):
+        """Validated guide metadata, including guides on every nested occurrence."""
+        from ..guides import resolve_guides
+        return resolve_guides(self._definition._resolve(pose=self._default_pose))
 
 
 @dataclass(frozen=True)

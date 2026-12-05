@@ -10,6 +10,10 @@ import {
   type AnnotationOverlayApi,
 } from "./AnnotationOverlay";
 import {
+  AgentCursorOverlay,
+  type AgentCursorOverlayApi,
+} from "./AgentCursorOverlay";
+import {
   ArrowHelper,
   Box3,
   Box3Helper,
@@ -32,24 +36,32 @@ import {
   Layers2,
   CircleHelp,
   Eraser,
+  Scissors,
 } from "lucide-react";
 import type {
   Snapshot,
   Theme,
   Measurement,
   Annotation,
+  AgentCursorState,
+  ClipState,
   ViewportApi,
   Vector,
   ViewportTimings,
+  CameraPose,
 } from "./types";
 
 import type { MotionPlayer } from "./motion";
 import { transforms } from "./motionTransforms";
 import { displaySnapshot } from "./mechanics";
 import { SectionView } from "./SectionView";
+import { ClipPanel } from "./ClipPanel";
+import { applyClipToViewer, defaultClipState, sceneBounds } from "./clip";
 import type { SectionView as Drawing } from "./types";
+import { guideCamera, type GuidePresentation } from "./guides";
 
 interface Props {
+  guide?: GuidePresentation | null;
   sectionView: Drawing | null;
   onCloseSection: () => void;
   onSectionPick: (id: string) => void;
@@ -59,6 +71,10 @@ interface Props {
   selected: string[];
   measurement: Measurement | null;
   annotations: Annotation[];
+  agentCursor?: AgentCursorState | null;
+  hideAgentOverlay?: boolean;
+  clip?: ClipState;
+  onClipChange?: (next: ClipState) => void;
   highlights: { ids: string[]; color: string };
   api: React.RefObject<ViewportApi | null>;
   previewOffsets: Map<string, Vector>;
@@ -87,6 +103,8 @@ export function Viewport(props: Props) {
   const generation = useRef<number | undefined>(undefined);
   const label = useRef<HTMLDivElement>(null);
   const annotationApi = useRef<AnnotationOverlayApi | null>(null);
+  const agentCursorApi = useRef<AgentCursorOverlayApi | null>(null);
+  const focusAnim = useRef<number>(0);
   const latest = useRef(props);
   latest.current = props;
   const [edges, setEdges] = useState(true);
@@ -97,12 +115,23 @@ export function Viewport(props: Props) {
     () => displaySnapshot(props.scene, props.previewOffsets),
     [props.scene, props.previewOffsets],
   );
+  const bounds = useMemo(
+    () => sceneBounds(displayedScene.components),
+    [displayedScene],
+  );
+
+  useEffect(() => {
+    const viewer = instance.current;
+    if (!viewer || !ready || !props.clip) return;
+    applyClipToViewer(viewer, props.clip);
+  }, [props.clip, ready, props.theme]);
 
   useEffect(() => {
     const viewer = instance.current;
     if (!viewer || !ready) return;
     props.api.current = {
       focus(ids) {
+        if (!viewer.ready || instance.current !== viewer) return;
         const camera = viewer.camera.camera as OrthographicCamera;
         if (!camera.isOrthographicCamera) return;
         const components = latest.current.scene.components.filter((c) =>
@@ -137,15 +166,59 @@ export function Viewport(props: Props) {
             ) / 1.5,
           ),
         );
-        viewer.setCameraLocationSettings(
-          position.toArray(),
-          viewer.getCameraQuaternion(),
-          center.toArray(),
-          zoom,
-        );
-        viewer.update(true);
+        const stopFocusAnim = () => {
+          if (focusAnim.current) {
+            cancelAnimationFrame(focusAnim.current);
+            focusAnim.current = 0;
+          }
+        };
+        stopFocusAnim();
+        const reduced =
+          typeof window !== "undefined" &&
+          window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        const fromPos = new Vector3(...pose.position);
+        const fromTarget = new Vector3(...pose.target);
+        const fromZoom = pose.zoom;
+        const quat = viewer.getCameraQuaternion();
+        if (reduced) {
+          viewer.setCameraLocationSettings(
+            position.toArray(),
+            quat,
+            center.toArray(),
+            zoom,
+          );
+          viewer.update(true);
+          return;
+        }
+        const started = performance.now();
+        const duration = 200;
+        const step = (now: number) => {
+          if (!viewer.ready || instance.current !== viewer) {
+            focusAnim.current = 0;
+            return;
+          }
+          const t = Math.min(1, (now - started) / duration);
+          const ease = 1 - Math.pow(1 - t, 3);
+          const curPos = fromPos.clone().lerp(position, ease);
+          const curTarget = fromTarget.clone().lerp(center, ease);
+          const curZoom = fromZoom + (zoom - fromZoom) * ease;
+          viewer.setCameraLocationSettings(
+            curPos.toArray(),
+            quat,
+            curTarget.toArray(),
+            curZoom,
+          );
+          viewer.update(true);
+          if (t < 1) focusAnim.current = requestAnimationFrame(step);
+          else focusAnim.current = 0;
+        };
+        focusAnim.current = requestAnimationFrame(step);
       },
       camera(params = {}) {
+        if (focusAnim.current) {
+          cancelAnimationFrame(focusAnim.current);
+          focusAnim.current = 0;
+        }
         if (!viewer.ready || instance.current !== viewer) {
           if (Object.keys(params).length)
             throw new Error("Viewport is loading");
@@ -175,6 +248,10 @@ export function Viewport(props: Props) {
       },
     };
     return () => {
+      if (focusAnim.current) {
+        cancelAnimationFrame(focusAnim.current);
+        focusAnim.current = 0;
+      }
       props.api.current = null;
     };
   }, [ready]);
@@ -236,6 +313,10 @@ export function Viewport(props: Props) {
     observer.observe(container);
     let start = [0, 0];
     const down = (event: PointerEvent) => {
+      if (focusAnim.current) {
+        cancelAnimationFrame(focusAnim.current);
+        focusAnim.current = 0;
+      }
       start = [event.clientX, event.clientY];
     };
     const up = (event: PointerEvent) => {
@@ -465,6 +546,81 @@ export function Viewport(props: Props) {
 
   useEffect(() => {
     const viewer = instance.current;
+    const guide = props.guide;
+    if (!viewer || !ready || !guide) return;
+    const { position, quaternion, target, zoom } = guideCamera(
+      guide.guide,
+      guide.step,
+      viewer.getCameraLocationSettings() as CameraPose,
+    );
+    viewer.setCameraLocationSettings(position, quaternion, target, zoom);
+    latest.current.api.current?.focus(
+      guide.step?.visible ?? guide.guide.steps.at(-1)!.installed,
+    );
+    // Reveal newly introduced components in place. Deliberately no invented
+    // insertion trajectory: these frames communicate sequence, not clearance.
+    const active = new Set(guide.step?.active ?? []);
+    const originals: {
+      mesh: Mesh;
+      original: Mesh["material"];
+      copies: MeshBasicMaterial[];
+      opacity: number[];
+    }[] = [];
+    for (const id of active) {
+      viewer.nestedGroup.groups[id]?.traverse((object) => {
+        const mesh = object as Mesh;
+        if (!mesh.isMesh) return;
+        const original = mesh.material;
+        const copies = (Array.isArray(original) ? original : [original]).map(
+          (m) => m.clone(),
+        ) as MeshBasicMaterial[];
+        originals.push({
+          mesh,
+          original,
+          copies,
+          opacity: copies.map((m) => m.opacity),
+        });
+        mesh.material = Array.isArray(original) ? copies : copies[0];
+        copies.forEach((m) => {
+          m.transparent = true;
+          m.depthWrite = false;
+        });
+      });
+    }
+    let frame = 0;
+    const started = performance.now();
+    const reduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    const draw = (now: number) => {
+      const t = reduced ? 1 : Math.min(1, (now - started) / 650);
+      const eased = t * t * (3 - 2 * t);
+      originals.forEach(({ copies, opacity, original }) =>
+        copies.forEach((m, i) => {
+          m.opacity = opacity[i] * eased;
+          if (t === 1) {
+            const source = Array.isArray(original) ? original[i] : original;
+            m.transparent = source.transparent;
+            m.depthWrite = source.depthWrite;
+          }
+        }),
+      );
+      viewer.update(true);
+      if (t < 1) frame = requestAnimationFrame(draw);
+    };
+    draw(started);
+    return () => {
+      cancelAnimationFrame(frame);
+      originals.forEach(({ mesh, original, copies }) => {
+        mesh.material = original;
+        copies.forEach((m) => m.dispose());
+      });
+      if (viewer.ready && instance.current === viewer) viewer.update(true);
+    };
+  }, [props.guide, ready]);
+
+  useEffect(() => {
+    const viewer = instance.current;
     if (!viewer || !ready || props.motionActive) return;
     const overlay = new Group();
     const boxes = [
@@ -550,6 +706,11 @@ export function Viewport(props: Props) {
         label.current.style.top = `${((1 - point.y) * host.current.clientHeight) / 2}px`;
       }
       annotationApi.current?.update(
+        viewer.camera.camera,
+        host.current.clientWidth,
+        host.current.clientHeight,
+      );
+      agentCursorApi.current?.update(
         viewer.camera.camera,
         host.current.clientWidth,
         host.current.clientHeight,
@@ -650,6 +811,29 @@ export function Viewport(props: Props) {
         >
           <Grid2X2 size={17} />
         </button>
+        {props.clip && props.onClipChange && (
+          <button
+            title="3D cutaway"
+            aria-label="3D cutaway"
+            aria-pressed={props.clip.enabled}
+            data-testid="clip-toggle"
+            onClick={() => {
+              const cur = props.clip!;
+              if (cur.enabled) {
+                props.onClipChange!({ ...cur, enabled: false });
+              } else {
+                const anyAxis = cur.x.enabled || cur.y.enabled || cur.z.enabled;
+                props.onClipChange!(
+                  anyAxis
+                    ? { ...cur, enabled: true }
+                    : defaultClipState(bounds, cur.mode, true),
+                );
+              }
+            }}
+          >
+            <Scissors size={17} />
+          </button>
+        )}
         <span />
         {props.annotations.length > 0 && (
           <button
@@ -667,6 +851,16 @@ export function Viewport(props: Props) {
           <CircleHelp size={16} />
         </button>
       </div>
+      {props.clip?.enabled && props.onClipChange && !props.hideAgentOverlay && (
+        <ClipPanel
+          clip={props.clip}
+          bounds={bounds}
+          onChange={props.onClipChange}
+          onClose={() =>
+            props.onClipChange!({ ...props.clip!, enabled: false })
+          }
+        />
+      )}
       <AnnotationOverlay
         annotations={props.annotations}
         scene={displayedScene}
@@ -676,6 +870,12 @@ export function Viewport(props: Props) {
         onEdit={props.onEditAnnotation}
         onDelete={props.onDeleteAnnotation}
         onMove={props.onMoveAnnotation}
+      />
+      <AgentCursorOverlay
+        cursor={props.agentCursor ?? null}
+        hidden={Boolean(props.hideAgentOverlay)}
+        api={agentCursorApi}
+        onLayout={() => instance.current?.update(true)}
       />
       <div ref={label} className="dimension-label">
         {props.measurement?.minimum_mm.toFixed(3)} <span>mm</span>
