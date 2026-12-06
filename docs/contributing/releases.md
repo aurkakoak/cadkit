@@ -96,32 +96,38 @@ npm run smoke:package -- release/mac-arm64/CadKit.app/Contents/MacOS/CadKit
 
 ## Publish a version
 
-The standard path runs entirely in GitHub Actions—no local version bumps,
-lockfile edits, or manual tagging required:
+Releases run automatically from Conventional Commit prefixes pushed to `main`—no
+local version bumps, lockfile edits, or manual tagging required:
 
-1. Run the **Release** workflow from `main` (in GitHub Actions UI, or via
-   `gh workflow run release.yml -f bump=patch` — choices: `patch`, `minor`,
-   `major`, or `none`).
-2. The `prepare` job bumps `pyproject.toml` and `desktop/package.json`,
-   refreshes `uv.lock` and `desktop/package-lock.json`, and commits the version
-   bump to `main`.
+| Commit prefix on `main` | Version bump |
+| --- | --- |
+| `fix:`, `perf:`, `revert:` (optional `(scope)`) | `patch` (`0.8.1 → 0.8.2`) |
+| `feat:` (optional `(scope)`) | `minor` (`0.8.1 → 0.9.0`) |
+| `<type>!:` or `BREAKING CHANGE:` footer | `major` (`0.8.1 → 1.0.0`) |
+| `chore:`, `docs:`, `ci:`, `test:`, `refactor:`, other | CI only (no release) |
+
+On every push to `main`:
+
+1. `prepare` scans commits since the latest `vX.Y.Z` tag and picks the highest
+   bump (`major > minor > patch`).
+2. If a release is warranted, `prepare` bumps `pyproject.toml` and
+   `desktop/package.json`, refreshes `uv.lock` and `desktop/package-lock.json`,
+   and commits `chore(release): vX.Y.Z` to `main`.
 3. `checks` (3-way sharded desktop UI tests, Python tests, wheel/sdist checks,
    docs), `package` (macOS Apple Silicon, Linux x64, Linux arm64), and
-   `python-and-skill` all run **in parallel** on that exact commit.
+   `python-and-skill` run **in parallel** on that exact commit.
 4. Once every check and package smoke test passes, `publish` creates the
    `vX.Y.Z` tag and GitHub Release with all assets and `SHA256SUMS`, and
    `publish-pypi` uploads the wheel and source archive to PyPI via Trusted
    Publishing.
 
-If you prefer tagging manually, update versions with
-`python3 scripts/release_metadata.py --bump patch`, refresh `uv.lock` and
-`desktop/package-lock.json`, push `main` and a matching `vMAJOR.MINOR.PATCH`
-tag. Do not move a published version tag to new code; release a new patch
-version.
+If no releasable commits exist since the latest tag, `release.yml` runs only
+`checks` and skips packaging and publishing.
 
-For a dry run without publishing, dispatch **Release** with `publish=false`
-and `bump=none` (builds downloadable Actions artifacts only). For a
-Python-only release, dispatch with `publish=true` and `python_only=true`.
+Manual overrides are also available via **Actions → Release → Run workflow**
+(or `gh workflow run release.yml -f bump=patch`), supporting `auto`, `patch`,
+`minor`, `major`, `none`, dry-run (`publish=false`), and `python_only=true`.
+Do not move a published version tag to new code; release a new patch version.
 
 If PyPI publishing fails, the GitHub release remains published. Fix the publisher
 configuration and rerun only the failed job. `uv publish` skips identical files

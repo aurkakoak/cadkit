@@ -2,18 +2,20 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
     inputs:
       bump:
-        description: Version bump to commit to main before releasing (or "none" to release HEAD as-is)
+        description: Version bump (auto = infer from conventional commits since last tag)
         type: choice
         options:
+          - auto
           - patch
           - minor
           - major
           - none
-        default: patch
+        default: auto
       publish:
         description: Publish GitHub release and PyPI package after checks pass
         type: boolean
@@ -40,17 +42,51 @@ jobs:
       sha: ${{ steps.resolve.outputs.sha }}
       version: ${{ steps.resolve.outputs.version }}
       tag: ${{ steps.resolve.outputs.tag }}
+      should_release: ${{ steps.resolve.outputs.should_release }}
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+      - name: Detect conventional commit version bump
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SOURCE_REF: ${{ github.ref }}
+          INPUT_BUMP: ${{ inputs.bump || 'auto' }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "push" && "$SOURCE_REF" == "refs/heads/main" ]]; then
+            BUMP=$(python3 scripts/release_metadata.py --detect-bump)
+            if [[ "$BUMP" == "none" ]]; then
+              echo "bump=none" >> "$GITHUB_OUTPUT"
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "bump=$BUMP" >> "$GITHUB_OUTPUT"
+              echo "should_release=true" >> "$GITHUB_OUTPUT"
+            fi
+          elif [[ "$EVENT_NAME" == "push" && "$SOURCE_REF" == refs/tags/* ]]; then
+            echo "bump=none" >> "$GITHUB_OUTPUT"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          else
+            if [[ "$INPUT_BUMP" == "auto" ]]; then
+              BUMP=$(python3 scripts/release_metadata.py --detect-bump)
+              if [[ "$BUMP" == "none" ]]; then
+                echo "No conventional release commits (feat/fix/perf/revert/!) since last tag; pick bump=patch/minor/major/none explicitly." >&2
+                exit 1
+              fi
+              echo "bump=$BUMP" >> "$GITHUB_OUTPUT"
+            else
+              echo "bump=$INPUT_BUMP" >> "$GITHUB_OUTPUT"
+            fi
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: astral-sh/setup-uv@v7
-        if: github.event_name == 'workflow_dispatch' && inputs.bump != 'none'
+        if: steps.detect.outputs.bump != 'none'
         with:
           version: '0.12.9'
           enable-cache: true
       - uses: actions/setup-node@v4
-        if: github.event_name == 'workflow_dispatch' && inputs.bump != 'none'
+        if: steps.detect.outputs.bump != 'none'
         with:
           node-version: '24'
           cache: npm
@@ -61,13 +97,14 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           SOURCE_REF: ${{ github.ref }}
           SOURCE_REF_NAME: ${{ github.ref_name }}
-          BUMP: ${{ inputs.bump || 'none' }}
-          SHOULD_PUBLISH: ${{ inputs.publish && !inputs.python_only }}
+          BUMP: ${{ steps.detect.outputs.bump }}
+          SHOULD_RELEASE: ${{ steps.detect.outputs.should_release }}
+          SHOULD_PUBLISH: ${{ github.event_name != 'workflow_dispatch' || (inputs.publish && !inputs.python_only) }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$BUMP" != "none" ]]; then
+          if [[ "$BUMP" != "none" ]]; then
             if [[ "$SOURCE_REF" != "refs/heads/main" ]]; then
-              echo "Version bumps must be dispatched from main (got $SOURCE_REF)." >&2
+              echo "Version bumps must run on main (got $SOURCE_REF)." >&2
               exit 1
             fi
             VERSION=$(python3 scripts/release_metadata.py --bump "$BUMP")
@@ -81,7 +118,7 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add pyproject.toml uv.lock desktop/package.json desktop/package-lock.json
-            git commit -m "Release CadKit $VERSION"
+            git commit -m "chore(release): $TAG"
             git push origin HEAD:main
             SHA=$(git rev-parse HEAD)
           else
@@ -102,7 +139,8 @@ jobs:
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Prepared $TAG at $SHA"
+          echo "should_release=$SHOULD_RELEASE" >> "$GITHUB_OUTPUT"
+          echo "Resolved: should_release=$SHOULD_RELEASE tag=$TAG sha=$SHA"
 
   checks:
     needs: prepare
@@ -111,7 +149,7 @@ jobs:
       ref: ${{ needs.prepare.outputs.sha }}
 
   package:
-    if: ${{ !inputs.python_only }}
+    if: ${{ needs.prepare.outputs.should_release == 'true' && !inputs.python_only }}
     needs: prepare
     strategy:
       fail-fast: false
@@ -196,6 +234,7 @@ jobs:
             desktop/release/CadKit-*.tar.gz
 
   python-and-skill:
+    if: ${{ needs.prepare.outputs.should_release == 'true' }}
     needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -218,7 +257,9 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish && !inputs.python_only)
+    if: >-
+      needs.prepare.outputs.should_release == 'true' &&
+      (github.event_name != 'workflow_dispatch' || (inputs.publish && !inputs.python_only))
     needs: [prepare, checks, package, python-and-skill]
     runs-on: ubuntu-24.04
     permissions:
@@ -259,7 +300,8 @@ jobs:
   publish-pypi:
     needs: [prepare, checks, python-and-skill, publish]
     if: >-
-      ${{ !cancelled() && needs.checks.result == 'success' &&
+      ${{ !cancelled() && needs.prepare.outputs.should_release == 'true' &&
+      needs.checks.result == 'success' &&
       needs['python-and-skill'].result == 'success' &&
       (needs.publish.result == 'success' ||
        (github.event_name == 'workflow_dispatch' && inputs.publish && inputs.python_only)) }}

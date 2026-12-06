@@ -54,6 +54,53 @@ def test_bump_and_set_version_updates_both_manifests(tmp_path, monkeypatch):
     assert release.version() == "0.9.0"
 
 
+def test_detect_bump_from_conventional_commits():
+    assert release.detect_bump(["chore: tidy workflows", "docs: update readme"]) is None
+    assert release.detect_bump(["chore(release): v0.8.2", "ci: shard tests"]) is None
+    assert release.detect_bump(["Plain non-conventional commit"]) is None
+    assert release.detect_bump(["fix: resolve pan offset"]) == "patch"
+    assert release.detect_bump(["perf(viewer): cache meshes"]) == "patch"
+    assert release.detect_bump(["revert: restore old shortcut"]) == "patch"
+    assert release.detect_bump(["fix: minor bug", "feat(ui): add context panel"]) == "minor"
+    assert release.detect_bump(["feat!: drop legacy api"]) == "major"
+    assert release.detect_bump(["feat: ok", "fix(core): change\n\nBREAKING CHANGE: removed foo"]) == "major"
+
+
+def test_detect_git_bump_scans_commits_since_latest_tag(tmp_path):
+    git = lambda *args: subprocess.run(
+        ["git", *args],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "GIT_AUTHOR_NAME": "Test",
+            "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "Test",
+            "GIT_COMMITTER_EMAIL": "test@example.com",
+        },
+    )
+    git("init")
+    (tmp_path / "a.txt").write_text("1")
+    git("add", "a.txt")
+    git("commit", "-m", "feat: initial")
+    git("tag", "v0.1.0")
+    assert release.detect_git_bump(tmp_path) is None
+    (tmp_path / "a.txt").write_text("2")
+    git("add", "a.txt")
+    git("commit", "-m", "docs: add guide")
+    assert release.detect_git_bump(tmp_path) is None
+    (tmp_path / "a.txt").write_text("3")
+    git("add", "a.txt")
+    git("commit", "-m", "fix(desktop): prevent camera clip")
+    assert release.detect_git_bump(tmp_path) == "patch"
+    (tmp_path / "a.txt").write_text("4")
+    git("add", "a.txt")
+    git("commit", "-m", "feat: add measure hud")
+    assert release.detect_git_bump(tmp_path) == "minor"
+
+
 def test_release_tag_must_match_packages():
     result = subprocess.run([sys.executable, str(ROOT / "scripts/release_metadata.py"),
                              "--tag", "v999.0.0"], capture_output=True, text=True)
