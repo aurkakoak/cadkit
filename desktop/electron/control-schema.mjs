@@ -123,6 +123,44 @@ const rawDefinitions = {
       changedOnly: z.boolean().optional(),
     }),
   },
+  set_focus: {
+    description:
+      "Pin the live agent cursor and status strip while working outside MCP (for example editing Python source). Supply active=false to clear, or status (<=80 chars) with optional component/assembly ids, 1-based step and total milestone counts, and focus=true to frame targets when Follow is on. Does not modify model geometry.",
+    schema: z
+      .object({
+        active: z.boolean().default(true),
+        status: z.string().trim().min(1).max(80).optional(),
+        ids: ids.optional(),
+        step: z.number().int().min(1).max(20).optional(),
+        total: z.number().int().min(1).max(20).optional(),
+        focus: z.boolean().default(false),
+      })
+      .superRefine((p, ctx) => {
+        if (p.active !== false && !p.status) {
+          ctx.addIssue({
+            code: "custom",
+            message: "Supply status when active=true",
+          });
+        }
+        if (p.step !== undefined && p.total !== undefined && p.step > p.total) {
+          ctx.addIssue({
+            code: "custom",
+            message: "step cannot exceed total",
+          });
+        }
+      }),
+  },
+  feedback: {
+    description:
+      "Read mid-run user thumbs-up/down feedback and recent viewport actions, acknowledge read feedback IDs, or post a quick thumbs-up/down check-in prompt in the viewport bar. Omit arguments to read unread feedback and recent user actions. Use prompt (<=80 chars) with optional target ids for fast visual sign-off; waitSeconds (0..60) optionally waits for an immediate thumbs-up/down click before returning. Keep complex design trade-offs in chat.",
+    schema: z.object({
+      prompt: z.string().trim().min(1).max(80).optional(),
+      ids: ids.optional(),
+      waitSeconds: z.number().min(0).max(60).default(0),
+      ack: z.number().int().min(0).optional(),
+      clearPrompt: z.boolean().optional(),
+    }),
+  },
   set_variants: {
     description:
       "Select design alternatives from get_state.project.variants. Builds or restores a cached configuration and returns its new revision. Unspecified choices retain their current values.",

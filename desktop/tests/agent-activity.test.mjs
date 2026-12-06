@@ -92,6 +92,10 @@ test("read-only and quiet classifications match view mutation semantics", () => 
   assert.equal(isReadOnlyMethod("compare", {}), true);
   assert.equal(isReadOnlyMethod("compare", { mode: "ghost" }), false);
   assert.equal(isReadOnlyMethod("compare", { changedOnly: true }), false);
+  assert.equal(isReadOnlyMethod("feedback", {}), true);
+  assert.equal(isReadOnlyMethod("feedback", { ack: 2 }), true);
+  assert.equal(isReadOnlyMethod("feedback", { prompt: "Looks ok?" }), false);
+  assert.equal(isReadOnlyMethod("set_focus", { status: "Editing" }), false);
   assert.equal(isReadOnlyMethod("select", { ids: ["/root/pair/left"] }), false);
 });
 
@@ -114,6 +118,29 @@ test("describeAction prefers optional reason and falls back to terse labels", ()
     "Filter changed",
   );
   assert.equal(describeAction("compare", { pin: true }), "Pin baseline");
+  assert.equal(
+    describeAction("set_focus", {
+      status: "Resizing holes",
+      step: 2,
+      total: 4,
+    }),
+    "Resizing holes (2/4)",
+  );
+  assert.equal(describeAction("set_focus", { active: false }), "Clear focus");
+  assert.equal(
+    describeAction("feedback", { prompt: "Clearance ok?" }),
+    "Clearance ok?",
+  );
+  assert.equal(
+    summarizeResult("feedback", { response: { vote: "up", note: "" } }),
+    "👍",
+  );
+  assert.equal(
+    summarizeResult("feedback", {
+      response: { vote: "down", note: "too thin" },
+    }),
+    "👎 too thin",
+  );
   assert.equal(
     describeAction(
       "measure",
@@ -177,6 +204,24 @@ test("control-schema accepts optional reason without relaxing existing refinemen
   );
   assert.throws(() =>
     validateCommand("select", { revision: "r1", ids: ["a"], part: "housing" }),
+  );
+  assert.throws(() => validateCommand("set_focus", { active: true }));
+  assert.throws(() =>
+    validateCommand("set_focus", { status: "Step", step: 5, total: 3 }),
+  );
+  assert.equal(
+    validateCommand("set_focus", {
+      status: "Edit base",
+      step: 1,
+      total: 3,
+      ids: ["/root/pair/left"],
+    }).step,
+    1,
+  );
+  assert.equal(
+    validateCommand("feedback", { prompt: "Looks ok?", waitSeconds: 15 })
+      .waitSeconds,
+    15,
   );
 });
 

@@ -155,11 +155,15 @@ instant zero-rebuild **Before** (`B`), **After**, and translucent CAD-edge
 | --- | --- | --- |
 | `clip` | optional `enabled`, `mode` (`cutaway` \| `slice`), `caps`, `x`/`y`/`z` (`{enabled, offset, flip}`) | Configure live 3D cutaway or clipping planes in world mm; omit arguments to read `get_state.clip` |
 | `compare` | optional `mode` (`off` \| `before` \| `ghost`), `pin`, `changedOnly` | Read `get_state.diff` / `get_state.compare` or switch instant Before/After/Ghost comparison and Changed filter without rebuilding |
+| `set_focus` | `active=true`, `status` (≤ 80 chars), optional `ids`, `step`, `total`, `focus=false` | Pin the live 3D cursor and status strip (with milestone progress) while editing Python outside MCP; pass `active=false` to clear |
+| `feedback` | optional `prompt` (≤ 80 chars), `ids`, `waitSeconds` (0–60), `ack`, `clearPrompt` | Read mid-run user thumbs-up/down votes and recent viewport actions, acknowledge read IDs, or post a quick thumbs-up/down visual check-in prompt |
 
 Every MCP tool also accepts an optional short `reason` string (≤ 80 chars)
 displayed on the live 3D agent cursor, viewport presence strip, and **Activity**
 popover. **Follow** pauses agent camera moves; **Take over** (`Esc`) pauses
 view-mutating agent calls for 10 s while keeping read-only queries responsive.
+User thumbs-up/down votes, optional quick notes, recent viewport actions, and
+user-authored 3D annotations are surfaced in `get_state.user`.
 
 ## Slicing tools
 

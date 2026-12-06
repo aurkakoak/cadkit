@@ -40,6 +40,12 @@ contextBridge.exposeInMainWorld("cadkit", {
   setAgentFollow: (enabled) =>
     ipcRenderer.invoke("cadkit:agent-follow", enabled),
   takeOverAgent: () => ipcRenderer.invoke("cadkit:agent-take-over"),
+  sendUserFeedback: (payload) =>
+    ipcRenderer.invoke("cadkit:user-feedback", payload),
+  updateUserFeedbackNote: (id, note) =>
+    ipcRenderer.invoke("cadkit:user-feedback-note", { id, note }),
+  recordUserAction: (action) =>
+    ipcRenderer.invoke("cadkit:user-action", action),
   onControl: (callback) => {
     const listener = async (_event, request) => {
       try {

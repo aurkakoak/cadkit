@@ -59,6 +59,10 @@ export function isReadOnlyMethod(method, params = {}) {
       p.mode === undefined && p.pin === undefined && p.changedOnly === undefined
     );
   }
+  if (method === "feedback") {
+    const p = params ?? {};
+    return p.prompt === undefined && p.clearPrompt === undefined;
+  }
   if (method === "measure" || method === "section_view") {
     return params?.show === false;
   }
@@ -69,6 +73,7 @@ export function isCameraMethod(method, params = {}) {
   if (method === "camera") return !isReadOnlyMethod("camera", params);
   if (method === "present_review") return params?.focus !== false;
   if (method === "select_connection") return params?.focus === true;
+  if (method === "set_focus") return params?.focus === true;
   return false;
 }
 
@@ -154,6 +159,20 @@ export function describeAction(method, params = {}, reason) {
       if (params.pin === true) return "Pin baseline";
       if (params.pin === false) return "Unpin baseline";
       return "Compare";
+    }
+    case "set_focus": {
+      if (params.active === false) return "Clear focus";
+      const text = params.status || "Focus";
+      if (params.step !== undefined && params.total !== undefined) {
+        return `${text} (${params.step}/${params.total})`.slice(0, 80);
+      }
+      return text.slice(0, 80);
+    }
+    case "feedback": {
+      if (params.prompt) return params.prompt.slice(0, 80);
+      if (params.clearPrompt) return "Clear prompt";
+      if (params.ack !== undefined) return "Ack feedback";
+      return "Feedback";
     }
     case "set_variants": {
       const pairs = Object.entries(params.selection ?? {}).map(
@@ -307,7 +326,9 @@ export function resolveActivityTarget(
     method === "select" ||
     method === "visibility" ||
     method === "highlight" ||
-    method === "section_view"
+    method === "section_view" ||
+    method === "set_focus" ||
+    method === "feedback"
   ) {
     let targetIds = [];
     if (params.ids?.length) targetIds = expandIds(snapshot, params.ids);
@@ -339,6 +360,10 @@ export function resolveActivityTarget(
 
 export function summarizeResult(method, result) {
   if (!result || typeof result !== "object") return "";
+  if (method === "feedback" && result.response?.vote) {
+    const icon = result.response.vote === "up" ? "👍" : "👎";
+    return result.response.note ? `${icon} ${result.response.note}` : icon;
+  }
   if (method === "measure" && typeof result.minimum_mm === "number")
     return `${result.minimum_mm.toFixed(3)} mm`;
   if (method === "mechanical_report" && result.status) {

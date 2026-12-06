@@ -76,10 +76,12 @@ import { initialVisibility, isIsolated, visibilityReducer } from "./visibility";
 import type {
   AgentActivityEntry,
   AgentCursorState,
+  AgentFocusState,
   ClipState,
   CompareMode,
   Component,
   DiffStatus,
+  FeedbackPromptState,
   Measurement,
   Snapshot,
   Status,
@@ -398,10 +400,16 @@ function ProjectWorkbench({
     null,
   );
   const [agentCursor, setAgentCursor] = useState<AgentCursorState | null>(null);
+  const [agentFocus, setAgentFocus] = useState<AgentFocusState | null>(null);
+  const [feedbackPrompt, setFeedbackPrompt] =
+    useState<FeedbackPromptState | null>(null);
+  const [recentVote, setRecentVote] = useState<"up" | "down" | null>(null);
+  const [pendingNoteId, setPendingNoteId] = useState<number | null>(null);
   const [agentHistory, setAgentHistory] = useState<AgentActivityEntry[]>([]);
   const [activityOpen, setActivityOpen] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const presenceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const voteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const viewportApi = useRef<ViewportApi | null>(null);
   const forcedMeasurement = useRef<Measurement | null>(null);
   const controlHandler = useRef<
@@ -563,7 +571,41 @@ function ProjectWorkbench({
           }
           setAgentPresence(null);
           setAgentCursor(null);
+          setAgentFocus(null);
+          setFeedbackPrompt(null);
+          setPendingNoteId(null);
         }
+      }
+      if (event.type === "agent-focus") {
+        setAgentSeen(true);
+        setAgentFocus(event.focus);
+      }
+      if (event.type === "feedback-prompt") {
+        setAgentSeen(true);
+        setFeedbackPrompt(event.prompt);
+      }
+      if (event.type === "user-feedback") {
+        const fb = event.entry;
+        const entry: AgentActivityEntry = {
+          id: 1_000_000 + fb.id,
+          phase: "done",
+          author: "you",
+          method: "user_feedback",
+          label: fb.vote === "up" ? "👍 Approved" : "👎 Flagged",
+          detail: fb.note || fb.promptText || "",
+          targetIds: fb.targetIds,
+          point: null,
+          time: fb.time,
+        };
+        setAgentHistory((before) => {
+          const idx = before.findIndex((item) => item.id === entry.id);
+          if (idx >= 0) {
+            const next = [...before];
+            next[idx] = entry;
+            return next;
+          }
+          return [...before.slice(-49), entry];
+        });
       }
       if (event.type === "agent-activity") {
         setAgentSeen(true);
@@ -637,6 +679,7 @@ function ProjectWorkbench({
     return () => {
       live = false;
       if (presenceTimer.current) clearTimeout(presenceTimer.current);
+      if (voteTimer.current) clearTimeout(voteTimer.current);
       off();
     };
   }, []);
@@ -705,13 +748,17 @@ function ProjectWorkbench({
     setHoverHighlightIds([]);
     resetHardwarePreview();
     setPartName(null);
-    setSelected((before) =>
-      multiple
+    setSelected((before) => {
+      const next = multiple
         ? before.includes(id)
           ? before.filter((item) => item !== id)
           : [...before.slice(-1), id]
-        : [id],
-    );
+        : [id];
+      void window.cadkit
+        .recordUserAction({ type: "select", ids: next })
+        .catch(() => {});
+      return next;
+    });
   };
   const chosen = scene?.components.find(
     (c) => c.id === selected[selected.length - 1],
@@ -970,6 +1017,9 @@ function ProjectWorkbench({
     }
     setAgentPresence(null);
     setAgentCursor(null);
+    setAgentFocus(null);
+    setFeedbackPrompt(null);
+    setPendingNoteId(null);
     setAgentFollow(false);
     void window.cadkit
       .takeOverAgent()
@@ -979,6 +1029,55 @@ function ProjectWorkbench({
       })
       .catch(() => {});
   };
+  const submitVote = (vote: "up" | "down") => {
+    setRecentVote(vote);
+    if (voteTimer.current) clearTimeout(voteTimer.current);
+    voteTimer.current = setTimeout(() => {
+      voteTimer.current = null;
+      setRecentVote(null);
+    }, 2000);
+    if (vote === "up") setPendingNoteId(null);
+    void window.cadkit
+      .sendUserFeedback({
+        vote,
+        targetIds: selected,
+        connection: selectedConnection,
+        revision: scene?.revision,
+      })
+      .then((entry) => {
+        if (vote === "down") setPendingNoteId(entry.id);
+      })
+      .catch(() => {});
+  };
+  const submitFeedbackNote = (id: number, note: string) => {
+    setPendingNoteId(null);
+    if (!note.trim()) return;
+    void window.cadkit.updateUserFeedbackNote(id, note).catch(() => {});
+  };
+  const displayedCursor: AgentCursorState | null = useMemo(() => {
+    if (agentCursor) return agentCursor;
+    if (feedbackPrompt?.point) {
+      return {
+        author: feedbackPrompt.author,
+        label: feedbackPrompt.prompt,
+        anchor: feedbackPrompt.point,
+        active: true,
+      };
+    }
+    if (agentFocus?.point) {
+      const label =
+        agentFocus.step != null && agentFocus.total != null
+          ? `${agentFocus.status} (${agentFocus.step}/${agentFocus.total})`
+          : agentFocus.status;
+      return {
+        author: agentFocus.author,
+        label,
+        anchor: agentFocus.point,
+        active: true,
+      };
+    }
+    return null;
+  }, [agentCursor, feedbackPrompt, agentFocus]);
   const focusActivityEntry = (entry: AgentActivityEntry) => {
     if (!scene || !entry.targetIds.length) return;
     const valid = entry.targetIds.filter((id) =>
@@ -1007,7 +1106,7 @@ function ProjectWorkbench({
           setActivityOpen(false);
           return;
         }
-        if (agentPresence) {
+        if (agentPresence || agentFocus || feedbackPrompt) {
           takeOver();
           return;
         }
@@ -1089,6 +1188,8 @@ function ProjectWorkbench({
   }, [
     activityOpen,
     agentPresence,
+    agentFocus,
+    feedbackPrompt,
     editingAnnotation,
     renderOpen,
     printParts,
@@ -1364,7 +1465,11 @@ function ProjectWorkbench({
       flushSync(() => {
         setAnnotations((before) => [
           ...before.filter((a) => !noteIds.has(a.id)),
-          ...params.notes.map((n: Annotation) => ({ ...n, space: "world" })),
+          ...params.notes.map((n: Annotation) => ({
+            ...n,
+            space: "world",
+            author: params.author ?? "agent",
+          })),
         ]);
         setHighlights({ ids, color: params.notes[0].color });
         setNoteRows(
@@ -1381,6 +1486,14 @@ function ProjectWorkbench({
         }
       });
       if (params.focus) viewportApi.current?.focus(ids);
+    } else if (method === "focus_ids") {
+      const ids = expand(params.ids ?? []);
+      if (ids.length) {
+        dispatchVisibility({ type: "show", ids });
+        viewportApi.current?.focus(ids);
+      }
+      await waitForFrame();
+      return { focused: ids };
     } else if (method === "annotate") {
       if (
         annotations.length >= 100 &&
@@ -1389,11 +1502,11 @@ function ProjectWorkbench({
         throw new Error("Limit of 100 annotations; clear some first");
       if (params.target && !nodes.has(params.target))
         throw new Error(`Unknown annotation target: ${params.target}`);
-      const { revision: _, ...annotation } = params;
+      const { revision: _, author: noteAuthor, ...annotation } = params;
       flushSync(() =>
         setAnnotations((before) => [
           ...before.filter((a) => a.id !== annotation.id),
-          annotation,
+          { ...annotation, author: noteAuthor ?? "agent" },
         ]),
       );
     } else if (method === "clear_annotations") {
@@ -1428,12 +1541,21 @@ function ProjectWorkbench({
       before.map((a) => (a.id === id ? { ...a, offset } : a)),
     );
   const saveNote = (annotation: Annotation) => {
+    const tagged = { ...annotation, author: "user" };
     setAnnotations((before) => [
-      ...before.filter((a) => a.id !== annotation.id),
-      annotation,
+      ...before.filter((a) => a.id !== tagged.id),
+      tagged,
     ]);
-    if (annotation.target)
-      setNoteRows((before) => new Set([...before, annotation.target!]));
+    if (tagged.target)
+      setNoteRows((before) => new Set([...before, tagged.target!]));
+    void window.cadkit
+      .recordUserAction({
+        type: "annotate",
+        id: tagged.id,
+        target: tagged.target ?? null,
+        text: tagged.text.slice(0, 200),
+      })
+      .catch(() => {});
     setEditingAnnotation(null);
   };
 
@@ -1764,8 +1886,10 @@ function ProjectWorkbench({
             blockedUntil={agentBlockedUntil}
             entries={agentHistory}
             open={activityOpen}
+            recentVote={recentVote}
             onOpenChange={setActivityOpen}
             onFollow={setFollow}
+            onVote={submitVote}
             onSelectEntry={focusActivityEntry}
             onClearHistory={() => setAgentHistory([])}
           />
@@ -2114,10 +2238,17 @@ function ProjectWorkbench({
         <main className="canvas-panel">
           <AgentPresenceBar
             presence={agentPresence}
+            focus={agentFocus}
+            feedbackPrompt={feedbackPrompt}
             follow={agentFollow}
             hidden={capturing}
+            recentVote={recentVote}
+            pendingNoteId={pendingNoteId}
             onFollow={setFollow}
             onTakeOver={takeOver}
+            onVote={submitVote}
+            onSubmitNote={submitFeedbackNote}
+            onDismissNote={() => setPendingNoteId(null)}
           />
           {!activeGuide && (
             <button
@@ -2178,6 +2309,9 @@ function ProjectWorkbench({
                 onCompareModeChange={(mode) => {
                   if (mode !== "off" && !baselineScene) return;
                   setCompareMode(mode);
+                  void window.cadkit
+                    .recordUserAction({ type: "compare", mode })
+                    .catch(() => {});
                 }}
                 onToggleBaselinePin={() => setBaselinePinned((v) => !v)}
                 ghostScene={baselineScene}
@@ -2219,10 +2353,21 @@ function ProjectWorkbench({
                       : []
                 }
                 annotations={motionActive || activeGuide ? [] : annotations}
-                agentCursor={motionActive || activeGuide ? null : agentCursor}
+                agentCursor={
+                  motionActive || activeGuide ? null : displayedCursor
+                }
                 hideAgentOverlay={capturing}
                 clip={clip}
-                onClipChange={setClip}
+                onClipChange={(next) => {
+                  setClip(next);
+                  void window.cadkit
+                    .recordUserAction({
+                      type: "clip",
+                      enabled: next.enabled,
+                      mode: next.mode,
+                    })
+                    .catch(() => {});
+                }}
                 highlights={
                   activeGuide
                     ? {
