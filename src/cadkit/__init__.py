@@ -1,6 +1,15 @@
 """Tools for building, inspecting, and fabricating CadQuery projects."""
 
-__version__ = "0.8.1"
+from importlib import metadata as _metadata
+from pathlib import Path as _Path
+import tomllib as _tomllib
+
+try:
+    __version__ = _metadata.version("cadkit-py")
+except _metadata.PackageNotFoundError:
+    __version__ = _tomllib.loads(
+        (_Path(__file__).resolve().parents[2] / "pyproject.toml").read_text()
+    )["project"]["version"]
 from .design import *
 from .design import __all__ as _design_exports
 from .design.assembly import Project

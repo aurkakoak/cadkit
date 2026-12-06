@@ -28,8 +28,7 @@ def test_incomplete_release_is_never_checksummed(tmp_path):
 
 
 def test_all_installer_checksums_cover_actual_content(tmp_path):
-    names = [f"CadKit-0.2.0-macos-{arch}.{extension}"
-             for arch in ("arm64", "x64") for extension in ("dmg", "zip")]
+    names = [f"CadKit-0.2.0-macos-arm64.{extension}" for extension in ("dmg", "zip")]
     names += [f"CadKit-0.2.0-linux-{arch}.tar.gz" for arch in ("arm64", "x64")]
     names += ["cadkit_py-0.2.0-py3-none-any.whl",
               "cadkit_py-0.2.0.tar.gz", "cadkit-skill-0.2.0.zip"]
@@ -41,6 +40,18 @@ def test_all_installer_checksums_cover_actual_content(tmp_path):
     for line in lines:
         digest, name = line.split("  ")
         assert digest == hashlib.sha256((tmp_path / name).read_bytes()).hexdigest()
+
+
+def test_bump_and_set_version_updates_both_manifests(tmp_path, monkeypatch):
+    (tmp_path / "desktop").mkdir()
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "cadkit-py"\nversion = "0.8.1"\n')
+    (tmp_path / "desktop/package.json").write_text('{"name": "@cadkit/desktop", "version": "0.8.1"}\n')
+    monkeypatch.setattr(release, "ROOT", tmp_path)
+    assert release.bump_version("0.8.1", "patch") == "0.8.2"
+    assert release.bump_version("0.8.1", "minor") == "0.9.0"
+    assert release.bump_version("0.8.1", "major") == "1.0.0"
+    assert release.set_version("0.9.0") == "0.9.0"
+    assert release.version() == "0.9.0"
 
 
 def test_release_tag_must_match_packages():

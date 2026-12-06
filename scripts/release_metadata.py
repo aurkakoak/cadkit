@@ -22,9 +22,41 @@ def version() -> str:
     return python
 
 
+def bump_version(current: str, part: str) -> str:
+    major, minor, patch = (int(piece) for piece in current.split("."))
+    if part == "major":
+        return f"{major + 1}.0.0"
+    if part == "minor":
+        return f"{major}.{minor + 1}.0"
+    if part == "patch":
+        return f"{major}.{minor}.{patch + 1}"
+    raise ValueError(f"Unsupported bump kind: {part}")
+
+
+def set_version(new_version: str) -> str:
+    if not re.fullmatch(r"\d+\.\d+\.\d+", new_version):
+        raise ValueError("Release versions must use MAJOR.MINOR.PATCH")
+    pyproject = ROOT / "pyproject.toml"
+    text = pyproject.read_text()
+    updated, count = re.subn(
+        r'(?m)^version\s*=\s*"[^"]+"',
+        f'version = "{new_version}"',
+        text,
+        count=1,
+    )
+    if count != 1:
+        raise ValueError("Could not update version in pyproject.toml")
+    pyproject.write_text(updated)
+
+    package_path = ROOT / "desktop/package.json"
+    package = json.loads(package_path.read_text())
+    package["version"] = new_version
+    package_path.write_text(json.dumps(package, indent=2) + "\n")
+    return new_version
+
+
 def prepare_assets(directory: Path, release_version: str) -> None:
-    expected = [f"CadKit-{release_version}-macos-{arch}.{extension}"
-                for arch in ("arm64", "x64") for extension in ("dmg", "zip")]
+    expected = [f"CadKit-{release_version}-macos-arm64.{extension}" for extension in ("dmg", "zip")]
     expected += [f"CadKit-{release_version}-linux-{arch}.tar.gz" for arch in ("arm64", "x64")]
     expected += [f"cadkit_py-{release_version}-py3-none-any.whl",
                  f"cadkit_py-{release_version}.tar.gz", f"cadkit-skill-{release_version}.zip"]
@@ -50,10 +82,18 @@ def skill_archive(directory: Path, release_version: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag")
+    parser.add_argument("--bump", choices=("patch", "minor", "major"))
+    parser.add_argument("--set", dest="set_version")
     parser.add_argument("--checksums", type=Path)
     parser.add_argument("--skill", type=Path)
     args = parser.parse_args()
+    if args.bump and args.set_version:
+        parser.error("Use either --bump or --set, not both")
     current = version()
+    if args.bump:
+        current = set_version(bump_version(current, args.bump))
+    elif args.set_version:
+        current = set_version(args.set_version)
     if args.tag and args.tag != f"v{current}":
         parser.error(f"Tag must be v{current}, got {args.tag}")
     if args.skill:

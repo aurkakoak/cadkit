@@ -213,7 +213,8 @@ export class ProjectLibrary {
     try {
       await mkdir(marker);
     } catch (error) {
-      if (["ENOENT", "EEXIST"].includes(error.code)) return;
+      // On macOS APFS, mkdir inside a lock directory being concurrently unlinked can raise EINVAL.
+      if (["ENOENT", "EEXIST", "EINVAL"].includes(error.code)) return;
       throw error;
     }
     let stale = false;

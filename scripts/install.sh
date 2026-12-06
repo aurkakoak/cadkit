@@ -16,6 +16,9 @@ install_cadkit() {
     x86_64) arch=x64 ;;
     *) fail 'Supported architectures are x86_64 and arm64.' ;;
   esac
+  if [ "$platform" = macos ] && [ "$arch" != arm64 ]; then
+    fail 'macOS desktop releases require Apple Silicon (arm64).'
+  fi
   case "$repo" in *[!a-zA-Z0-9_./-]*|'') fail 'Invalid repository.' ;; esac
   for tool in curl mktemp; do
     command -v "$tool" >/dev/null 2>&1 || fail "Required command is missing: $tool"

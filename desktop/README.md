@@ -7,7 +7,7 @@ switch updates the viewport too and remembers the choice.
 
 ## Install the app
 
-The release pipeline builds macOS Apple Silicon and Intel DMG/ZIP downloads
+The release pipeline builds macOS Apple Silicon DMG/ZIP downloads
 and Linux x64/ARM64 tarballs, with Python and CAD dependencies included.
 See [installation](../docs/how-to/install.md) and [release builds](../docs/contributing/releases.md).
 Launching without a project opens **Projects**. Choose **Open…** and select

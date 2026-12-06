@@ -5,12 +5,18 @@ on:
     branches: [main, 'feat/**']
   pull_request:
   workflow_call:
+    inputs:
+      ref:
+        description: Optional git ref or commit SHA to check out
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -31,12 +37,12 @@ jobs:
             python: '3.12'
           - os: macos-15
             python: '3.12'
-          - os: macos-15-intel
-            python: '3.12'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
       - uses: astral-sh/setup-uv@v7
         with:
           version: '0.12.9'
@@ -45,11 +51,13 @@ jobs:
       - run: uvx --from 'twine>=6,<7' twine check --strict dist/*
       - run: uv run --no-project --python 3.12 python scripts/check_distribution.py --python '${{ matrix.python }}'
 
-  test:
+  python-and-runtime:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
       - uses: astral-sh/setup-uv@v7
         with:
           version: '0.12.9'
@@ -65,38 +73,62 @@ jobs:
       - run: uv run --locked python scripts/sync_skill.py --check
       - run: npm ci
         working-directory: desktop
+      - run: npm run test:runtime && npm run build
+        working-directory: desktop
+
+  desktop-ui:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: '0.12.9'
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: uv sync --locked --extra desktop
+      - run: npm ci
+        working-directory: desktop
       - run: npm run setup
         working-directory: desktop
-      - run: npm run test:runtime && npm run build
+      - run: npm run build
         working-directory: desktop
       - name: Install desktop test system libraries
         run: sudo apt-get update && sudo apt-get install -y xvfb libnss3 libatk-bridge2.0-0 libgtk-3-0 libgbm1 libasound2t64
       - name: Install browser for focused UI tests
         working-directory: desktop
         run: npx playwright install --with-deps chromium
-      - name: Exercise the desktop and MCP bridge
+      - name: Exercise the desktop and MCP bridge (shard ${{ matrix.shard }}/3)
         working-directory: desktop
         env:
           CADKIT_TEST_PYTHON: ${{ github.workspace }}/.venv/bin/python
           CADKIT_TEST_NO_SANDBOX: '1'
           CADKIT_TEST_SOFTWARE_RENDERING: '1'
-        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" npm test
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" npx playwright test --shard=${{ matrix.shard }}/3
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: desktop-test-results
+          name: desktop-test-results-shard-${{ matrix.shard }}
           path: desktop/test-results/
           if-no-files-found: ignore
 
   macos-runtime:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-15-intel]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-15
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -112,6 +144,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
       - uses: astral-sh/setup-uv@v7
         with:
           version: '0.12.9'

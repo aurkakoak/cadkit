@@ -5,12 +5,21 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
+      bump:
+        description: Version bump to commit to main before releasing (or "none" to release HEAD as-is)
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+          - none
+        default: patch
       publish:
-        description: Publish this version after checks pass
+        description: Publish GitHub release and PyPI package after checks pass
         type: boolean
-        default: false
+        default: true
       python_only:
-        description: Build only the Python package and skill (skip desktop installers)
+        description: Build and publish only the Python package and skill (skip desktop installers)
         type: boolean
         default: false
 
@@ -22,12 +31,88 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v7
+        if: github.event_name == 'workflow_dispatch' && inputs.bump != 'none'
+        with:
+          version: '0.12.9'
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.bump != 'none'
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Prepare release version and commit
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SOURCE_REF: ${{ github.ref }}
+          SOURCE_REF_NAME: ${{ github.ref_name }}
+          BUMP: ${{ inputs.bump || 'none' }}
+          SHOULD_PUBLISH: ${{ inputs.publish && !inputs.python_only }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$BUMP" != "none" ]]; then
+            if [[ "$SOURCE_REF" != "refs/heads/main" ]]; then
+              echo "Version bumps must be dispatched from main (got $SOURCE_REF)." >&2
+              exit 1
+            fi
+            VERSION=$(python3 scripts/release_metadata.py --bump "$BUMP")
+            TAG="v$VERSION"
+            if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+              echo "Tag $TAG already exists." >&2
+              exit 1
+            fi
+            uv lock
+            npm --prefix desktop install --package-lock-only
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add pyproject.toml uv.lock desktop/package.json desktop/package-lock.json
+            git commit -m "Release CadKit $VERSION"
+            git push origin HEAD:main
+            SHA=$(git rev-parse HEAD)
+          else
+            if [[ "$SOURCE_REF" == refs/tags/* ]]; then
+              VERSION=$(python3 scripts/release_metadata.py --tag "$SOURCE_REF_NAME")
+            else
+              VERSION=$(python3 scripts/release_metadata.py)
+            fi
+            TAG="v$VERSION"
+            if [[ "$EVENT_NAME" == "workflow_dispatch" && "$SHOULD_PUBLISH" == "true" ]]; then
+              if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+                echo "Tag $TAG already exists. Pick bump=patch/minor/major or run from the tag." >&2
+                exit 1
+              fi
+            fi
+            SHA=$(git rev-parse HEAD)
+          fi
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Prepared $TAG at $SHA"
+
   checks:
+    needs: prepare
     uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
 
   package:
     if: ${{ !inputs.python_only }}
-    needs: checks
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -36,10 +121,6 @@ jobs:
             platform: mac
             arch: arm64
             executable: release/mac-arm64/CadKit.app/Contents/MacOS/CadKit
-          - os: macos-15-intel
-            platform: mac
-            arch: x64
-            executable: release/mac/CadKit.app/Contents/MacOS/CadKit
           - os: ubuntu-24.04
             platform: linux
             arch: x64
@@ -49,12 +130,14 @@ jobs:
             arch: arm64
             executable: release/linux-arm64-unpacked/cadkit-desktop
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: astral-sh/setup-uv@v7
         with:
           version: '0.12.9'
@@ -64,23 +147,14 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: desktop/package-lock.json
-      - run: uv sync --locked --extra desktop
-      - name: Validate release tag
-        if: startsWith(github.ref, 'refs/tags/')
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: uv run --locked python scripts/release_metadata.py --tag "$RELEASE_TAG"
-      - run: uv run --locked pytest tests -q
       - run: npm ci
-        working-directory: desktop
-      - run: npm run test:runtime
         working-directory: desktop
       - run: npm run bundle:python
         working-directory: desktop
       - name: Build installers
         working-directory: desktop
         env:
-          ELECTRON_BUILDER_COMPRESSION_LEVEL: '6'
+          ELECTRON_BUILDER_COMPRESSION_LEVEL: '1'
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -122,17 +196,19 @@ jobs:
             desktop/release/CadKit-*.tar.gz
 
   python-and-skill:
-    needs: checks
+    needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: astral-sh/setup-uv@v7
         with:
           version: '0.12.9'
+          enable-cache: true
       - run: uv build --no-sources
       - run: uvx --from 'twine>=6,<7' twine check --strict dist/*
-      - run: uv run --no-project --python 3.12 python scripts/check_distribution.py
       - run: uv run --no-project python scripts/sync_skill.py --check
       - run: uv run --no-project python scripts/release_metadata.py --skill dist
       - uses: actions/upload-artifact@v4
@@ -143,12 +219,14 @@ jobs:
 
   publish:
     if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish && !inputs.python_only)
-    needs: [package, python-and-skill]
+    needs: [prepare, checks, package, python-and-skill]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: actions/download-artifact@v4
         with:
           pattern: desktop-*
@@ -167,28 +245,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           SOURCE_REF: ${{ github.ref }}
+          TARGET_SHA: ${{ needs.prepare.outputs.sha }}
         run: |
           if [[ "$SOURCE_REF" == refs/tags/* ]]; then
             python3 scripts/release_metadata.py --tag "${SOURCE_REF#refs/tags/}"
             gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes
           else
-            if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG"; then
-              echo "Tag $RELEASE_TAG already exists. Run the workflow from that tag, or choose a new version." >&2
-              exit 1
-            else
-              status=$?
-              if [[ "$status" != 2 ]]; then
-                echo "Could not verify that the release tag is unused." >&2
-                exit "$status"
-              fi
-            fi
-            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --draft --generate-notes
+            gh release create "$RELEASE_TAG" --target "$TARGET_SHA" --draft --generate-notes
           fi
           gh release upload "$RELEASE_TAG" dist/*
           gh release edit "$RELEASE_TAG" --draft=false --latest
 
   publish-pypi:
-    needs: [checks, python-and-skill, publish]
+    needs: [prepare, checks, python-and-skill, publish]
     if: >-
       ${{ !cancelled() && needs.checks.result == 'success' &&
       needs['python-and-skill'].result == 'success' &&

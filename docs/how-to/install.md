@@ -2,7 +2,7 @@
 
 The desktop app includes Python, CadQuery and CadKit. You need a separate Python
 environment only for command-line work or a project with additional dependencies.
-Published desktop builds support macOS and Linux on Intel/AMD 64-bit and ARM64.
+Published desktop builds support macOS (Apple Silicon) and Linux (x64 and ARM64).
 
 ## Install the desktop app
 

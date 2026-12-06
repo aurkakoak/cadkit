@@ -9,7 +9,6 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { pythonExecutable } from "../electron/runtime.mjs";
@@ -20,10 +19,10 @@ const desktop = path.resolve(
 );
 const root = path.dirname(desktop);
 const bundle = path.join(desktop, "bundle");
-const temporary = await mkdtemp(path.join(os.tmpdir(), "cadkit bundle "));
+await mkdir(bundle, { recursive: true });
+const temporary = await mkdtemp(path.join(bundle, ".cadkit bundle "));
 const env = {
   ...process.env,
-  UV_PYTHON_INSTALL_DIR: path.join(temporary, "managed"),
   UV_PYTHON_INSTALL_BIN: "0",
   UV_LINK_MODE: "copy",
 };
@@ -154,12 +153,8 @@ print('Bundled imports and catalogue hardware OK:', sys.prefix)
     throw new Error(
       `Bundled CAD worker smoke test failed: ${JSON.stringify(response)}`,
     );
-  await mkdir(bundle, { recursive: true });
   await rm(path.join(bundle, "python"), { recursive: true, force: true });
-  await cp(relocated, path.join(bundle, "python"), {
-    recursive: true,
-    verbatimSymlinks: true,
-  });
+  await rename(relocated, path.join(bundle, "python"));
   await writeFile(
     path.join(bundle, "runtime.json"),
     JSON.stringify(
