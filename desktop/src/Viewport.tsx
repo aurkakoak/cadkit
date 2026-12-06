@@ -24,8 +24,11 @@ import {
   Mesh,
   MeshBasicMaterial,
   Matrix4,
+  MOUSE,
   OrthographicCamera,
+  Raycaster,
   SphereGeometry,
+  Vector2,
   Vector3,
 } from "three";
 import {
@@ -34,6 +37,9 @@ import {
   Focus,
   Grid2X2,
   Layers2,
+  LocateFixed,
+  Play,
+  Ruler,
   CircleHelp,
   Eraser,
   Scissors,
@@ -56,7 +62,14 @@ import { transforms } from "./motionTransforms";
 import { displaySnapshot } from "./mechanics";
 import { SectionView } from "./SectionView";
 import { ClipPanel } from "./ClipPanel";
-import { applyClipToViewer, defaultClipState, sceneBounds } from "./clip";
+import { MotionPanel } from "./MotionPanel";
+import { MeasureHud } from "./MeasureHud";
+import {
+  applyClipToViewer,
+  defaultClipState,
+  isPointVisibleInClip,
+  sceneBounds,
+} from "./clip";
 import type { SectionView as Drawing } from "./types";
 import { guideCamera, type GuidePresentation } from "./guides";
 
@@ -70,6 +83,11 @@ interface Props {
   hidden: Set<string>;
   selected: string[];
   measurement: Measurement | null;
+  measuring?: boolean;
+  measureError?: string;
+  measureOpen?: boolean;
+  onMeasureToggle?: () => void;
+  onChangePair?: (next: string[]) => void;
   annotations: Annotation[];
   agentCursor?: AgentCursorState | null;
   hideAgentOverlay?: boolean;
@@ -78,8 +96,12 @@ interface Props {
   highlights: { ids: string[]; color: string };
   api: React.RefObject<ViewportApi | null>;
   previewOffsets: Map<string, Vector>;
+  previewActive?: boolean;
   motionPlayer?: MotionPlayer | null;
   motionActive?: boolean;
+  motionOpen?: boolean;
+  onMotionToggle?: () => void;
+  onMotionStart?: () => void;
   onResetPreview: () => void;
   connectionGuides?: { origin: Vector; axis: Vector }[];
   onClearAnnotations: () => void;
@@ -115,10 +137,162 @@ export function Viewport(props: Props) {
     () => displaySnapshot(props.scene, props.previewOffsets),
     [props.scene, props.previewOffsets],
   );
+  const displayedRef = useRef(displayedScene);
+  displayedRef.current = displayedScene;
   const bounds = useMemo(
     () => sceneBounds(displayedScene.components),
     [displayedScene],
   );
+  const visibleSelected = props.selected.filter((id) => !props.hidden.has(id));
+
+  const stopCameraAnim = () => {
+    if (focusAnim.current) {
+      cancelAnimationFrame(focusAnim.current);
+      focusAnim.current = 0;
+    }
+  };
+
+  const animateCamera = (
+    viewer: Viewer,
+    nextPosition: Vector3,
+    nextTarget: Vector3,
+    nextZoom: number,
+  ) => {
+    if (!viewer.ready || instance.current !== viewer) return;
+    stopCameraAnim();
+    const pose = viewer.getCameraLocationSettings();
+    const quat = viewer.getCameraQuaternion();
+    const reduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      viewer.setCameraLocationSettings(
+        nextPosition.toArray(),
+        quat,
+        nextTarget.toArray(),
+        nextZoom,
+      );
+      viewer.update(true);
+      return;
+    }
+    const fromPos = new Vector3(...pose.position);
+    const fromTarget = new Vector3(...pose.target);
+    const fromZoom = pose.zoom;
+    const started = performance.now();
+    const duration = 200;
+    const step = (now: number) => {
+      if (!viewer.ready || instance.current !== viewer) {
+        focusAnim.current = 0;
+        return;
+      }
+      const t = Math.min(1, (now - started) / duration);
+      const ease = 1 - Math.pow(1 - t, 3);
+      const curPos = fromPos.clone().lerp(nextPosition, ease);
+      const curTarget = fromTarget.clone().lerp(nextTarget, ease);
+      const curZoom = fromZoom + (nextZoom - fromZoom) * ease;
+      viewer.setCameraLocationSettings(
+        curPos.toArray(),
+        quat,
+        curTarget.toArray(),
+        curZoom,
+      );
+      viewer.update(true);
+      if (t < 1) focusAnim.current = requestAnimationFrame(step);
+      else focusAnim.current = 0;
+    };
+    focusAnim.current = requestAnimationFrame(step);
+  };
+
+  const focusIds = (viewer: Viewer, ids: string[]) => {
+    if (!viewer.ready || instance.current !== viewer) return;
+    const camera = viewer.camera.camera as OrthographicCamera;
+    if (!camera.isOrthographicCamera) return;
+    const components = displayedRef.current.components.filter((c) =>
+      ids.includes(c.id),
+    );
+    if (!components.length) return;
+    const box = new Box3();
+    components.forEach((c) =>
+      c.bounds.forEach((p) => box.expandByPoint(new Vector3(...p))),
+    );
+    const center = box.getCenter(new Vector3());
+    const projected = new Box3();
+    const inverse = camera.quaternion.clone().invert();
+    for (const x of [box.min.x, box.max.x])
+      for (const y of [box.min.y, box.max.y])
+        for (const z of [box.min.z, box.max.z])
+          projected.expandByPoint(
+            new Vector3(x, y, z).sub(center).applyQuaternion(inverse),
+          );
+    const size = projected.getSize(new Vector3());
+    const pose = viewer.getCameraLocationSettings();
+    const position = new Vector3(...pose.position)
+      .sub(new Vector3(...pose.target))
+      .add(center);
+    const zoom = Math.min(
+      10000,
+      Math.max(
+        0.001,
+        Math.min(
+          (camera.right - camera.left) / Math.max(size.x, 0.001),
+          (camera.top - camera.bottom) / Math.max(size.y, 0.001),
+        ) / 1.5,
+      ),
+    );
+    animateCamera(viewer, position, center, zoom);
+  };
+
+  const pickComponentAt = (
+    viewer: Viewer,
+    clientX: number,
+    clientY: number,
+  ) => {
+    const rectangle = viewer.renderer.domElement.getBoundingClientRect();
+    const hit = viewer.idPicker?.pickAt(
+      clientX - rectangle.left,
+      clientY - rectangle.top,
+    );
+    if (!hit) return null;
+    const component = [...latest.current.scene.components]
+      .sort((a, b) => b.id.length - a.id.length)
+      .find(
+        (c) => hit.info.path === c.id || hit.info.path.startsWith(c.id + "/"),
+      );
+    if (!component || latest.current.hidden.has(component.id)) return null;
+    return component;
+  };
+
+  const pivotAt = (viewer: Viewer, clientX: number, clientY: number) => {
+    if (!viewer.ready || instance.current !== viewer) return false;
+    const root = viewer.nestedGroup?.rootGroup;
+    if (!root) return false;
+    const rect = viewer.renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return false;
+    const ndc = new Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    const meshes: Mesh[] = [];
+    root.traverseVisible((object) => {
+      if ((object as Mesh).isMesh) meshes.push(object as Mesh);
+    });
+    if (!meshes.length) return false;
+    const raycaster = new Raycaster();
+    raycaster.setFromCamera(ndc, viewer.camera.camera);
+    const clip = latest.current.clip;
+    const hit = raycaster
+      .intersectObjects(meshes, false)
+      .find((item) => !clip || isPointVisibleInClip(item.point, clip));
+    if (!hit) return false;
+    const pose = viewer.getCameraLocationSettings();
+    const offset = new Vector3(...pose.position).sub(
+      new Vector3(...pose.target),
+    );
+    const nextTarget = hit.point.clone();
+    const nextPosition = nextTarget.clone().add(offset);
+    animateCamera(viewer, nextPosition, nextTarget, pose.zoom);
+    return true;
+  };
 
   useEffect(() => {
     const viewer = instance.current;
@@ -131,94 +305,10 @@ export function Viewport(props: Props) {
     if (!viewer || !ready) return;
     props.api.current = {
       focus(ids) {
-        if (!viewer.ready || instance.current !== viewer) return;
-        const camera = viewer.camera.camera as OrthographicCamera;
-        if (!camera.isOrthographicCamera) return;
-        const components = latest.current.scene.components.filter((c) =>
-          ids.includes(c.id),
-        );
-        if (!components.length) return;
-        const box = new Box3();
-        components.forEach((c) =>
-          c.bounds.forEach((p) => box.expandByPoint(new Vector3(...p))),
-        );
-        const center = box.getCenter(new Vector3());
-        const projected = new Box3();
-        const inverse = camera.quaternion.clone().invert();
-        for (const x of [box.min.x, box.max.x])
-          for (const y of [box.min.y, box.max.y])
-            for (const z of [box.min.z, box.max.z])
-              projected.expandByPoint(
-                new Vector3(x, y, z).sub(center).applyQuaternion(inverse),
-              );
-        const size = projected.getSize(new Vector3());
-        const pose = viewer.getCameraLocationSettings();
-        const position = new Vector3(...pose.position)
-          .sub(new Vector3(...pose.target))
-          .add(center);
-        const zoom = Math.min(
-          10000,
-          Math.max(
-            0.001,
-            Math.min(
-              (camera.right - camera.left) / Math.max(size.x, 0.001),
-              (camera.top - camera.bottom) / Math.max(size.y, 0.001),
-            ) / 1.5,
-          ),
-        );
-        const stopFocusAnim = () => {
-          if (focusAnim.current) {
-            cancelAnimationFrame(focusAnim.current);
-            focusAnim.current = 0;
-          }
-        };
-        stopFocusAnim();
-        const reduced =
-          typeof window !== "undefined" &&
-          window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-        const fromPos = new Vector3(...pose.position);
-        const fromTarget = new Vector3(...pose.target);
-        const fromZoom = pose.zoom;
-        const quat = viewer.getCameraQuaternion();
-        if (reduced) {
-          viewer.setCameraLocationSettings(
-            position.toArray(),
-            quat,
-            center.toArray(),
-            zoom,
-          );
-          viewer.update(true);
-          return;
-        }
-        const started = performance.now();
-        const duration = 200;
-        const step = (now: number) => {
-          if (!viewer.ready || instance.current !== viewer) {
-            focusAnim.current = 0;
-            return;
-          }
-          const t = Math.min(1, (now - started) / duration);
-          const ease = 1 - Math.pow(1 - t, 3);
-          const curPos = fromPos.clone().lerp(position, ease);
-          const curTarget = fromTarget.clone().lerp(center, ease);
-          const curZoom = fromZoom + (zoom - fromZoom) * ease;
-          viewer.setCameraLocationSettings(
-            curPos.toArray(),
-            quat,
-            curTarget.toArray(),
-            curZoom,
-          );
-          viewer.update(true);
-          if (t < 1) focusAnim.current = requestAnimationFrame(step);
-          else focusAnim.current = 0;
-        };
-        focusAnim.current = requestAnimationFrame(step);
+        focusIds(viewer, ids);
       },
       camera(params = {}) {
-        if (focusAnim.current) {
-          cancelAnimationFrame(focusAnim.current);
-          focusAnim.current = 0;
-        }
+        stopCameraAnim();
         if (!viewer.ready || instance.current !== viewer) {
           if (Object.keys(params).length)
             throw new Error("Viewport is loading");
@@ -248,10 +338,7 @@ export function Viewport(props: Props) {
       },
     };
     return () => {
-      if (focusAnim.current) {
-        cancelAnimationFrame(focusAnim.current);
-        focusAnim.current = 0;
-      }
+      stopCameraAnim();
       props.api.current = null;
     };
   }, [ready]);
@@ -299,7 +386,19 @@ export function Viewport(props: Props) {
       zebraTool: false,
       studioTool: false,
     });
-    const viewer = new Viewer(display, { tools: false }, null);
+    const viewer = new Viewer(
+      display,
+      {
+        tools: false,
+        keymap: {
+          shift: "shiftKey",
+          ctrl: "ctrlKey",
+          meta: "metaKey",
+          alt: "altKey",
+        },
+      },
+      null,
+    );
     instance.current = viewer;
     const observer = new ResizeObserver(() => {
       if (
@@ -312,46 +411,70 @@ export function Viewport(props: Props) {
     });
     observer.observe(container);
     let start = [0, 0];
+    const mouseDown = (event: MouseEvent) => {
+      // Prevent browser middle-click autoscroll so middle-drag pans cleanly.
+      if (event.button === 1) event.preventDefault();
+    };
     const down = (event: PointerEvent) => {
-      if (focusAnim.current) {
-        cancelAnimationFrame(focusAnim.current);
-        focusAnim.current = 0;
-      }
+      stopCameraAnim();
       start = [event.clientX, event.clientY];
     };
+    const wheel = () => {
+      stopCameraAnim();
+    };
     const up = (event: PointerEvent) => {
-      if (
-        event.button !== 0 ||
-        Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 4
-      )
+      if (Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 4)
         return;
-      const rectangle = viewer.renderer.domElement.getBoundingClientRect();
-      const hit = viewer.idPicker?.pickAt(
-        event.clientX - rectangle.left,
-        event.clientY - rectangle.top,
-      );
-      if (!hit) return;
-      const component = [...latest.current.scene.components]
-        .sort((a, b) => b.id.length - a.id.length)
-        .find(
-          (c) => hit.info.path === c.id || hit.info.path.startsWith(c.id + "/"),
-        );
-      if (component && !latest.current.hidden.has(component.id)) {
+      if (event.button === 1 || (event.button === 0 && event.altKey)) {
+        pivotAt(viewer, event.clientX, event.clientY);
+        return;
+      }
+      if (event.button !== 0) return;
+      const component = pickComponentAt(viewer, event.clientX, event.clientY);
+      if (component) {
         latest.current.onPick(
           component.id,
           event.shiftKey || event.ctrlKey || event.metaKey,
         );
       }
     };
+    const dblClick = (event: MouseEvent) => {
+      if (
+        event.button !== 0 ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      )
+        return;
+      const component = pickComponentAt(viewer, event.clientX, event.clientY);
+      if (component) {
+        focusIds(viewer, [component.id]);
+      } else {
+        stopCameraAnim();
+        viewer.centerVisibleObjects();
+        viewer.resize();
+        viewer.update(true);
+      }
+    };
+    container.addEventListener("mousedown", mouseDown, true);
     container.addEventListener("pointerdown", down, true);
     container.addEventListener("pointerup", up, true);
+    container.addEventListener("wheel", wheel, {
+      capture: true,
+      passive: true,
+    });
+    container.addEventListener("dblclick", dblClick);
     return {
       viewer,
       container,
       dispose: () => {
         observer.disconnect();
+        container.removeEventListener("mousedown", mouseDown, true);
         container.removeEventListener("pointerdown", down, true);
         container.removeEventListener("pointerup", up, true);
+        container.removeEventListener("wheel", wheel, true);
+        container.removeEventListener("dblclick", dblClick);
         viewer.dispose();
         display.dispose();
         container.remove();
@@ -429,6 +552,16 @@ export function Viewport(props: Props) {
           },
         );
         renderSeconds = (performance.now() - renderStarted) / 1000;
+      }
+      const orbit = viewer.controls?.controls;
+      if (orbit && "zoomToCursor" in orbit) {
+        orbit.zoomToCursor = true;
+        orbit.screenSpacePanning = true;
+        orbit.mouseButtons = {
+          LEFT: MOUSE.ROTATE,
+          MIDDLE: MOUSE.PAN,
+          RIGHT: MOUSE.PAN,
+        };
       }
       while (views.current.size > 3) {
         const oldest = views.current.keys().next().value!;
@@ -763,15 +896,27 @@ export function Viewport(props: Props) {
       )}
       <div className="view-tools" aria-label="Viewport controls">
         <button
-          title="Fit visible objects"
+          title="Fit visible objects (Shift+F)"
           aria-label="Fit visible objects"
           onClick={() => {
+            stopCameraAnim();
             instance.current?.centerVisibleObjects();
             instance.current?.resize();
           }}
         >
           <Focus size={17} />
         </button>
+        {visibleSelected.length > 0 && (
+          <button
+            title="Frame selection (F)"
+            aria-label="Frame selection"
+            onClick={() => {
+              if (instance.current) focusIds(instance.current, visibleSelected);
+            }}
+          >
+            <LocateFixed size={17} />
+          </button>
+        )}
         <span />
         <button
           title="Isometric view"
@@ -834,6 +979,28 @@ export function Viewport(props: Props) {
             <Scissors size={17} />
           </button>
         )}
+        {props.motionPlayer && props.onMotionToggle && (
+          <button
+            title="Motion"
+            aria-label="Motion"
+            aria-pressed={Boolean(props.motionOpen)}
+            data-testid="motion-toggle"
+            onClick={props.onMotionToggle}
+          >
+            <Play size={16} />
+          </button>
+        )}
+        {props.onMeasureToggle && (
+          <button
+            title="Measure (M)"
+            aria-label="Measure"
+            aria-pressed={Boolean(props.measureOpen)}
+            data-testid="measure-toggle"
+            onClick={props.onMeasureToggle}
+          >
+            <Ruler size={16} />
+          </button>
+        )}
         <span />
         {props.annotations.length > 0 && (
           <button
@@ -845,22 +1012,53 @@ export function Viewport(props: Props) {
           </button>
         )}
         <button
-          title="Drag: orbit · Scroll: zoom · Shift-click: measure pair"
+          title="Drag: orbit · Right/Middle/Shift-drag: pan · Scroll: zoom to cursor · Alt/Middle-click: pivot · Double-click/F: focus · M: measure · Shift-click: measure pair"
           aria-label="Viewport shortcuts"
         >
           <CircleHelp size={16} />
         </button>
       </div>
-      {props.clip?.enabled && props.onClipChange && !props.hideAgentOverlay && (
-        <ClipPanel
-          clip={props.clip}
-          bounds={bounds}
-          onChange={props.onClipChange}
-          onClose={() =>
-            props.onClipChange!({ ...props.clip!, enabled: false })
-          }
-        />
-      )}
+      {!props.hideAgentOverlay &&
+        ((props.clip?.enabled && props.onClipChange) ||
+          (props.measureOpen && props.onChangePair)) && (
+          <div className="viewport-huds">
+            {props.clip?.enabled && props.onClipChange && (
+              <ClipPanel
+                clip={props.clip}
+                bounds={bounds}
+                onChange={props.onClipChange}
+                onClose={() =>
+                  props.onClipChange!({ ...props.clip!, enabled: false })
+                }
+              />
+            )}
+            {props.measureOpen &&
+              props.onChangePair &&
+              props.onMeasureToggle && (
+                <MeasureHud
+                  components={props.scene.components}
+                  selected={props.selected}
+                  measurement={props.measurement}
+                  measuring={Boolean(props.measuring)}
+                  measureError={props.measureError ?? ""}
+                  previewActive={Boolean(props.previewActive)}
+                  onResetPreview={props.onResetPreview}
+                  onChangePair={props.onChangePair}
+                  onClose={props.onMeasureToggle}
+                />
+              )}
+          </div>
+        )}
+      {props.motionPlayer &&
+        props.motionOpen &&
+        !props.hideAgentOverlay &&
+        props.onMotionToggle && (
+          <MotionPanel
+            player={props.motionPlayer}
+            onStart={props.onMotionStart ?? (() => {})}
+            onClose={props.onMotionToggle}
+          />
+        )}
       <AnnotationOverlay
         annotations={props.annotations}
         scene={displayedScene}

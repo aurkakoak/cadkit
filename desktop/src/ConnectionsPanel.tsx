@@ -1,10 +1,12 @@
 import {
   AlertTriangle,
   Check,
+  ChevronRight,
   CircleDashed,
   Crosshair,
   Eye,
   Link2,
+  LocateFixed,
   Nut,
   RotateCcw,
   Settings2,
@@ -258,6 +260,8 @@ export function ConnectionInspector({
   onPick,
   onSelect,
   onFocus,
+  onFrame,
+  onHoverIds,
   onShowFinding,
   isolated,
 }: {
@@ -268,6 +272,8 @@ export function ConnectionInspector({
   onPick: (id: string) => void;
   onSelect: (kind: ConnectionKind, id: string) => void;
   onFocus: () => void;
+  onFrame?: () => void;
+  onHoverIds?: (ids: string[]) => void;
   onShowFinding: (finding: MechanicalFinding) => void;
   isolated: boolean;
 }) {
@@ -275,265 +281,395 @@ export function ConnectionInspector({
   const face = kind === "interface" ? (connection as Interface) : null;
   const fastening = kind === "fastening" ? (connection as Fastening) : null;
   const findings = connectionFindings(report, kind, connection);
+  const failedCount = findings.filter((f) => f.status === "fail").length;
   const quantity = fastening
     ? (fastening.quantity ?? fastening.sites.length)
     : 0;
   return (
     <div
-      className="connection-inspector"
+      className="connection-inspector ctx-stack"
       data-inspected-connection={connection.id}
     >
-      <div className="object-heading">
-        <span className="object-icon">
-          <ConnectionIcon kind={kind} size={23} />
-        </span>
-        <span className="eyebrow">{kind.toUpperCase()}</span>
+      <div className="ctx-entity-head">
         <h1>{label(connection.name)}</h1>
+        <div className="ctx-tag-strip">
+          <span className="ctx-tag accent">{label(connection.kind)}</span>
+          {face && (
+            <span className="ctx-tag">
+              {face.has_region ? "Bounded region" : "No region"}
+            </span>
+          )}
+          {fastening && <span className="ctx-tag">×{quantity}</span>}
+          {failedCount > 0 && (
+            <span className="ctx-tag warn">{failedCount} fail</span>
+          )}
+        </div>
       </div>
-      <div className="tag-row">
-        <span>{label(connection.kind)}</span>
-        {face && (
-          <span>{face.has_region ? "Bounded region" : "No region"}</span>
+
+      <div className={`ctx-quick-bar ${onFrame ? "cols-2" : "cols-1"}`}>
+        {onFrame && (
+          <button
+            type="button"
+            className="ctx-quick-btn"
+            title="Frame connection (F)"
+            onClick={onFrame}
+          >
+            <LocateFixed size={13} />
+            Frame
+          </button>
         )}
+        <button
+          type="button"
+          className={`ctx-quick-btn${isolated ? " active" : ""}`}
+          aria-pressed={isolated}
+          aria-label={isolated ? "Restore visibility" : "Isolate connection"}
+          title={isolated ? "Restore visibility" : "Isolate connection"}
+          onClick={onFocus}
+        >
+          <Crosshair size={13} />
+          {isolated ? "Restore" : "Isolate"}
+        </button>
       </div>
+
       {connection.resolution_error && (
         <p className="inline-error">{connection.resolution_error}</p>
       )}
-      <section className="detail-section">
-        {joint?.parent_components?.length ? (
-          <>
-            {[
-              { label: "Parent", ids: joint.parent_components },
-              {
-                label: joint.kind === "rigid" ? "Child" : "Moving",
-                ids: joint.moving_components?.length
-                  ? joint.moving_components
-                  : (joint.child_components ?? []),
-              },
-            ].map((side) => (
-              <div key={side.label}>
-                <h2>{side.label}</h2>
-                <div className="connection-members">
-                  {side.ids.map((id) => (
-                    <button key={id} title={id} onClick={() => onPick(id)}>
-                      <Eye size={13} />
-                      <span>{componentLabel(scene, id)}</span>
-                    </button>
-                  ))}
+
+      <details className="ctx-section" open>
+        <summary>
+          <span className="ctx-section-left">
+            <ChevronRight
+              size={12}
+              className="ctx-chevron"
+              aria-hidden="true"
+            />
+            <span>Participants</span>
+          </span>
+          <span className="ctx-section-badge">
+            {connection.component_ids.length}
+          </span>
+        </summary>
+        <div className="ctx-section-body">
+          {joint?.parent_components?.length ? (
+            <>
+              {[
+                { label: "Parent", ids: joint.parent_components },
+                {
+                  label: joint.kind === "rigid" ? "Child" : "Moving",
+                  ids: joint.moving_components?.length
+                    ? joint.moving_components
+                    : (joint.child_components ?? []),
+                },
+              ].map((side) => (
+                <div key={side.label} className="ctx-member-group">
+                  <span className="ctx-subhead">{side.label}</span>
+                  <div className="connection-members">
+                    {side.ids.map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        title={id}
+                        onMouseEnter={() => onHoverIds?.([id])}
+                        onMouseLeave={() => onHoverIds?.([])}
+                        onClick={() => {
+                          onHoverIds?.([]);
+                          onPick(id);
+                        }}
+                      >
+                        <Eye size={12} />
+                        <span>{componentLabel(scene, id)}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </>
-        ) : (
-          <>
-            <h2>Components</h2>
+              ))}
+            </>
+          ) : (
             <div className="connection-members">
               {connection.component_ids.map((id) => (
-                <button key={id} title={id} onClick={() => onPick(id)}>
-                  <Eye size={13} />
+                <button
+                  key={id}
+                  type="button"
+                  title={id}
+                  onMouseEnter={() => onHoverIds?.([id])}
+                  onMouseLeave={() => onHoverIds?.([])}
+                  onClick={() => {
+                    onHoverIds?.([]);
+                    onPick(id);
+                  }}
+                >
+                  <Eye size={12} />
                   <span>{componentLabel(scene, id)}</span>
                 </button>
               ))}
             </div>
-          </>
-        )}
-        <button
-          className="quiet-button full-width isolate-button"
-          aria-pressed={isolated}
-          onClick={onFocus}
-        >
-          <Crosshair size={14} />
-          {isolated ? "Restore visibility" : "Isolate connection"}
-        </button>
-      </section>
-      {joint && (
-        <section className="detail-section">
-          <h2>Joint</h2>
-          <dl>
-            <dt>Origin · mm</dt>
-            <dd>{joint.origin.map(formatNumber).join(", ")}</dd>
-            <dt>Axis</dt>
-            <dd>
-              {joint.axis
-                .map((value) =>
-                  formatNumber(Math.abs(value) < 1e-10 ? 0 : value),
-                )
-                .join(", ")}
-            </dd>
-            <dt>Position</dt>
-            <dd>
-              {joint.position}
-              {joint.kind === "revolute"
-                ? "°"
-                : joint.kind === "slider"
-                  ? " mm"
-                  : ""}
-            </dd>
-            <dt>Limits</dt>
-            <dd>
-              {joint.limits
-                ? `${joint.limits.join(" … ")}${joint.kind === "revolute" ? "°" : " mm"}`
-                : "Not declared"}
-            </dd>
-          </dl>
-          <ConnectionLinks
-            kind="interface"
-            ids={joint.interfaces}
-            onSelect={onSelect}
-          />
-          <ConnectionLinks
-            kind="fastening"
-            ids={joint.fastenings}
-            onSelect={onSelect}
-          />
-        </section>
-      )}
-      {face && (
-        <section className="detail-section">
-          <h2>Interface limits</h2>
-          <dl>
-            <dt>Minimum clearance</dt>
-            <dd>{face.min_clearance_mm} mm</dd>
-            <dt>Maximum gap</dt>
-            <dd>
-              {face.max_gap_mm == null
-                ? "Not declared"
-                : `${face.max_gap_mm} mm`}
-            </dd>
-            <dt>Maximum overlap</dt>
-            <dd>{face.max_overlap_mm3} mm³</dd>
-          </dl>
-        </section>
-      )}
-      {fastening && (
-        <>
-          <section className="detail-section">
-            <h2>
-              Hardware{" "}
-              <span>
-                ×{quantity}
-                {fastening.sites.length ? " sites" : " · unlocated"}
-              </span>
-            </h2>
-            <div className="hardware-stack">
-              {fastening.hardware.map((h) => (
-                <div
-                  key={h.name}
-                  title={`${h.spec.provider} · ${h.spec.standard} · offset ${h.offset_mm} mm`}
-                >
-                  <Nut size={14} />
-                  <span>
-                    {label(h.name)}
-                    <small>
-                      {h.spec.size}
-                      {h.spec.length_mm != null
-                        ? ` × ${h.spec.length_mm} mm`
-                        : ""}{" "}
-                      · {h.spec.standard}
-                      {h.spec.representation === "envelope"
-                        ? " · envelope"
-                        : ""}
-                    </small>
-                    {(h.spec.manufacturer || h.spec.part_number) && (
-                      <small>
-                        {[h.spec.manufacturer, h.spec.part_number]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </small>
-                    )}
-                  </span>
-                  <strong>×{quantity}</strong>
-                </div>
-              ))}
-            </div>
-            <small
-              className="geometry-qualification"
-              title="Simplified hardware geometry does not prove thread fit"
-            >
-              {fastening.hardware.some(
-                (h) => h.spec.representation === "envelope",
-              )
-                ? "Includes supplier envelopes"
-                : fastening.hardware.some((h) => h.spec.custom_factory)
-                  ? "Custom hardware geometry"
-                  : "cq_warehouse · simplified threads"}
-            </small>
-          </section>
-          <section className="detail-section">
-            <h2>Fastening</h2>
-            <dl>
-              <dt>Grip</dt>
-              <dd>
-                {fastening.grip_mm == null
-                  ? "Not declared"
-                  : `${fastening.grip_mm} mm`}
-              </dd>
-              <dt>Thread depth</dt>
-              <dd>
-                {fastening.thread_depth_mm == null
-                  ? "Not declared"
-                  : `${fastening.thread_depth_mm} mm`}
-              </dd>
-              <dt>Min. engagement</dt>
-              <dd>
-                {fastening.min_engagement_mm == null
-                  ? "Not declared"
-                  : `${fastening.min_engagement_mm} mm`}
-              </dd>
-              <dt>Hole depth</dt>
-              <dd>
-                {fastening.hole_depth_mm == null
-                  ? "Not declared"
-                  : `${fastening.hole_depth_mm} mm`}
-              </dd>
-              <dt>Tool access</dt>
-              <dd>
-                {fastening.access.length
-                  ? `${fastening.access.filter((a) => a.has_envelope).length} envelopes`
-                  : "Not declared"}
-              </dd>
-            </dl>
-            {fastening.joint && (
-              <ConnectionLinks
-                kind="joint"
-                ids={[fastening.joint]}
-                onSelect={onSelect}
+          )}
+        </div>
+      </details>
+
+      {findings.length > 0 && (
+        <details className="ctx-section" open={failedCount > 0 || true}>
+          <summary>
+            <span className="ctx-section-left">
+              <ChevronRight
+                size={12}
+                className="ctx-chevron"
+                aria-hidden="true"
               />
-            )}
-          </section>
-          <details className="connection-sites">
-            <summary>Mounting sites · {fastening.sites.length}</summary>
-            {fastening.sites.map((s) => (
-              <dl key={s.name}>
-                <dt>{label(s.name)}</dt>
-                <dd title={`Axis ${s.axis.join(", ")}`}>
-                  {s.origin.join(", ")} mm
-                </dd>
-              </dl>
-            ))}
-          </details>
-        </>
-      )}
-      {connection.description && (
-        <details className="part-notes">
-          <summary>Notes</summary>
-          <div className="annotation-markdown">
-            <AnnotationMarkdown text={connection.description} />
+              <span>Checks</span>
+            </span>
+            <span className="ctx-section-badge">
+              {failedCount > 0 ? `${failedCount} fail` : `${findings.length}`}
+            </span>
+          </summary>
+          <div className="ctx-section-body">
+            <FindingList
+              findings={findings}
+              scene={scene}
+              onPick={onShowFinding}
+            />
           </div>
         </details>
       )}
-      <section className="detail-section">
-        <h2>This connection</h2>
-        {findings.length ? (
-          <FindingList
-            findings={findings}
-            scene={scene}
-            onPick={onShowFinding}
-          />
-        ) : (
-          <span className="connection-empty">Not checked</span>
-        )}
-      </section>
+
+      {joint && (
+        <details className="ctx-section" open>
+          <summary>
+            <span className="ctx-section-left">
+              <ChevronRight
+                size={12}
+                className="ctx-chevron"
+                aria-hidden="true"
+              />
+              <span>Joint</span>
+            </span>
+          </summary>
+          <div className="ctx-section-body">
+            <dl>
+              <dt>Origin · mm</dt>
+              <dd>{joint.origin.map(formatNumber).join(", ")}</dd>
+              <dt>Axis</dt>
+              <dd>
+                {joint.axis
+                  .map((value) =>
+                    formatNumber(Math.abs(value) < 1e-10 ? 0 : value),
+                  )
+                  .join(", ")}
+              </dd>
+              <dt>Position</dt>
+              <dd>
+                {joint.position}
+                {joint.kind === "revolute"
+                  ? "°"
+                  : joint.kind === "slider"
+                    ? " mm"
+                    : ""}
+              </dd>
+              <dt>Limits</dt>
+              <dd>
+                {joint.limits
+                  ? `${joint.limits.join(" … ")}${joint.kind === "revolute" ? "°" : " mm"}`
+                  : "Not declared"}
+              </dd>
+            </dl>
+            <ConnectionLinks
+              kind="interface"
+              ids={joint.interfaces}
+              onSelect={onSelect}
+            />
+            <ConnectionLinks
+              kind="fastening"
+              ids={joint.fastenings}
+              onSelect={onSelect}
+            />
+          </div>
+        </details>
+      )}
+
+      {face && (
+        <details className="ctx-section" open>
+          <summary>
+            <span className="ctx-section-left">
+              <ChevronRight
+                size={12}
+                className="ctx-chevron"
+                aria-hidden="true"
+              />
+              <span>Interface limits</span>
+            </span>
+          </summary>
+          <div className="ctx-section-body">
+            <dl>
+              <dt>Minimum clearance</dt>
+              <dd>{face.min_clearance_mm} mm</dd>
+              <dt>Maximum gap</dt>
+              <dd>
+                {face.max_gap_mm == null
+                  ? "Not declared"
+                  : `${face.max_gap_mm} mm`}
+              </dd>
+              <dt>Maximum overlap</dt>
+              <dd>{face.max_overlap_mm3} mm³</dd>
+            </dl>
+          </div>
+        </details>
+      )}
+
+      {fastening && (
+        <>
+          <details className="ctx-section" open>
+            <summary>
+              <span className="ctx-section-left">
+                <ChevronRight
+                  size={12}
+                  className="ctx-chevron"
+                  aria-hidden="true"
+                />
+                <span>Hardware</span>
+              </span>
+              <span className="ctx-section-badge">
+                ×{quantity}
+                {fastening.sites.length ? " sites" : " · unlocated"}
+              </span>
+            </summary>
+            <div className="ctx-section-body">
+              <div className="hardware-stack">
+                {fastening.hardware.map((h) => (
+                  <div
+                    key={h.name}
+                    title={`${h.spec.provider} · ${h.spec.standard} · offset ${h.offset_mm} mm`}
+                  >
+                    <Nut size={14} />
+                    <span>
+                      {label(h.name)}
+                      <small>
+                        {h.spec.size}
+                        {h.spec.length_mm != null
+                          ? ` × ${h.spec.length_mm} mm`
+                          : ""}{" "}
+                        · {h.spec.standard}
+                        {h.spec.representation === "envelope"
+                          ? " · envelope"
+                          : ""}
+                      </small>
+                      {(h.spec.manufacturer || h.spec.part_number) && (
+                        <small>
+                          {[h.spec.manufacturer, h.spec.part_number]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </small>
+                      )}
+                    </span>
+                    <strong>×{quantity}</strong>
+                  </div>
+                ))}
+              </div>
+              <small
+                className="geometry-qualification"
+                title="Simplified hardware geometry does not prove thread fit"
+              >
+                {fastening.hardware.some(
+                  (h) => h.spec.representation === "envelope",
+                )
+                  ? "Includes supplier envelopes"
+                  : fastening.hardware.some((h) => h.spec.custom_factory)
+                    ? "Custom hardware geometry"
+                    : "cq_warehouse · simplified threads"}
+              </small>
+            </div>
+          </details>
+
+          <details className="ctx-section">
+            <summary>
+              <span className="ctx-section-left">
+                <ChevronRight
+                  size={12}
+                  className="ctx-chevron"
+                  aria-hidden="true"
+                />
+                <span>Fastening</span>
+              </span>
+              <span className="ctx-section-badge">
+                {fastening.sites.length} sites
+              </span>
+            </summary>
+            <div className="ctx-section-body">
+              <dl>
+                <dt>Grip</dt>
+                <dd>
+                  {fastening.grip_mm == null
+                    ? "Not declared"
+                    : `${fastening.grip_mm} mm`}
+                </dd>
+                <dt>Thread depth</dt>
+                <dd>
+                  {fastening.thread_depth_mm == null
+                    ? "Not declared"
+                    : `${fastening.thread_depth_mm} mm`}
+                </dd>
+                <dt>Min. engagement</dt>
+                <dd>
+                  {fastening.min_engagement_mm == null
+                    ? "Not declared"
+                    : `${fastening.min_engagement_mm} mm`}
+                </dd>
+                <dt>Hole depth</dt>
+                <dd>
+                  {fastening.hole_depth_mm == null
+                    ? "Not declared"
+                    : `${fastening.hole_depth_mm} mm`}
+                </dd>
+                <dt>Tool access</dt>
+                <dd>
+                  {fastening.access.length
+                    ? `${fastening.access.filter((a) => a.has_envelope).length} envelopes`
+                    : "Not declared"}
+                </dd>
+              </dl>
+              {fastening.joint && (
+                <ConnectionLinks
+                  kind="joint"
+                  ids={[fastening.joint]}
+                  onSelect={onSelect}
+                />
+              )}
+              {fastening.sites.length > 0 && (
+                <details className="connection-sites">
+                  <summary>Mounting sites · {fastening.sites.length}</summary>
+                  {fastening.sites.map((s) => (
+                    <dl key={s.name}>
+                      <dt>{label(s.name)}</dt>
+                      <dd title={`Axis ${s.axis.join(", ")}`}>
+                        {s.origin.join(", ")} mm
+                      </dd>
+                    </dl>
+                  ))}
+                </details>
+              )}
+            </div>
+          </details>
+        </>
+      )}
+
+      {connection.description && (
+        <details className="ctx-section">
+          <summary>
+            <span className="ctx-section-left">
+              <ChevronRight
+                size={12}
+                className="ctx-chevron"
+                aria-hidden="true"
+              />
+              <span>Notes</span>
+            </span>
+          </summary>
+          <div className="ctx-section-body">
+            <div className="annotation-markdown">
+              <AnnotationMarkdown text={connection.description} />
+            </div>
+          </div>
+        </details>
+      )}
     </div>
   );
 }

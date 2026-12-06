@@ -12,18 +12,14 @@ import { flushSync } from "react-dom";
 import {
   Box,
   Boxes,
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  CircleHelp,
-  Download,
   Eye,
   EyeOff,
   Layers3,
   Moon,
   RefreshCw,
-  Ruler,
   Search,
   Sun,
   X,
@@ -44,20 +40,14 @@ import {
 import "three-cad-viewer/css";
 import "./style.css";
 import { MotionPlayer } from "./motion";
-import { MotionPanel } from "./MotionPanel";
 import { GuidePanel } from "./GuidePanel";
 import { guideHidden } from "./guides";
 import type { Vector } from "./types";
 import { RenderPanel } from "./RenderPanel";
 import { SlicerPanel } from "./SlicerPanel";
 import { HomeScreen, ProjectOpener } from "./HomeScreen";
-import {
-  ConnectionIcon,
-  ConnectionInspector,
-  ConnectionsPanel,
-  HardwareControls,
-} from "./ConnectionsPanel";
-import { ValidationPanel } from "./ValidationPanel";
+import { ConnectionsPanel, HardwareControls } from "./ConnectionsPanel";
+import { ContextPanel } from "./ContextPanel";
 import { MechanicalReview } from "./MechanicalReview";
 import {
   connectionIds,
@@ -68,7 +58,7 @@ import {
   previewOffsets,
   relatedConnections,
 } from "./mechanics";
-import { AnnotationCard, AnnotationMarkdown } from "./AnnotationCard";
+import { AnnotationCard } from "./AnnotationCard";
 import { AnnotationEditor } from "./AnnotationEditor";
 import { annotationNodes } from "./annotations";
 import {
@@ -112,11 +102,6 @@ const title = (value: string) =>
       word === "zp6" ? "ZP6" : word[0]?.toUpperCase() + word.slice(1),
     )
     .join(" ");
-const mm = (value: number) =>
-  value.toLocaleString("en-GB", {
-    maximumFractionDigits: 3,
-    minimumFractionDigits: 3,
-  });
 const leaves = (node: TreeNode): Component[] =>
   node.kind === "component" ? [node] : node.children.flatMap(leaves);
 function storedTheme(): Theme {
@@ -284,10 +269,34 @@ function ProjectWorkbench({
   const [inspectorOpen, setInspectorOpen] = useState(
     () => localStorage.getItem("cadkit.inspector") !== "closed",
   );
+  const [contextPinned, setContextPinned] = useState(
+    () => localStorage.getItem("cadkit.context.pinned") !== "false",
+  );
+  const [contextView, setContextView] = useState<"selection" | "checks">(
+    "selection",
+  );
+  const [motionOpen, setMotionOpen] = useState(false);
+  const [measureOpen, setMeasureOpen] = useState(false);
+  const [hoverHighlightIds, setHoverHighlightIds] = useState<string[]>([]);
+  const [backTarget, setBackTarget] = useState<{
+    selected: string[];
+    partName: string | null;
+  } | null>(null);
   const toggleInspector = () => {
     setInspectorOpen((open) => {
       localStorage.setItem("cadkit.inspector", open ? "closed" : "open");
       return !open;
+    });
+  };
+  const toggleContextPin = () => {
+    setContextPinned((pinned) => {
+      const next = !pinned;
+      localStorage.setItem("cadkit.context.pinned", next ? "true" : "false");
+      if (next) {
+        setInspectorOpen(true);
+        localStorage.setItem("cadkit.inspector", "open");
+      }
+      return next;
     });
   };
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -609,6 +618,9 @@ function ProjectWorkbench({
   };
   const pick = (id: string, multiple = false) => {
     setSelectedConnection(null);
+    setContextView("selection");
+    setBackTarget(null);
+    setHoverHighlightIds([]);
     resetHardwarePreview();
     setPartName(null);
     setSelected((before) =>
@@ -728,13 +740,29 @@ function ProjectWorkbench({
       setExporting(false);
     }
   };
-  const selectConnection = (kind: ConnectionKind, id: string, focus = true) => {
+  const selectConnection = (
+    kind: ConnectionKind,
+    id: string,
+    focus = true,
+    fromContext = false,
+  ) => {
     const candidate = findConnection(mechanics, { kind, id });
     if (!candidate) throw new Error(`Unknown ${kind}: ${id}`);
+    if (
+      fromContext &&
+      !selectedConnection &&
+      (selected.length > 0 || partName)
+    ) {
+      setBackTarget({ selected, partName });
+    } else if (!fromContext) {
+      setBackTarget(null);
+    }
+    setContextView("selection");
+    setHoverHighlightIds([]);
     setSelectedConnection({ kind, id });
     setPartName(null);
     setSelected(candidate.component_ids);
-    setTab("connections");
+    if (!fromContext) setTab("connections");
     setMeasurement(null);
     setHardwareView((before) => ({
       mode: focus && kind === "fastening" ? "selected" : before.mode,
@@ -747,6 +775,8 @@ function ProjectWorkbench({
   };
   const showFinding = (finding: MechanicalFinding) => {
     resetPreview();
+    setContextView("selection");
+    setHoverHighlightIds([]);
     setHighlights({
       ids: finding.component_ids,
       color: finding.status === "fail" ? "#ec9b85" : "#f1c789",
@@ -870,7 +900,7 @@ function ProjectWorkbench({
   };
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -881,11 +911,61 @@ function ProjectWorkbench({
       )
         return;
       if (editingAnnotation || renderOpen || printParts || exportReview) return;
-      if (activityOpen) {
-        setActivityOpen(false);
+      if (event.key === "Escape") {
+        if (activityOpen) {
+          setActivityOpen(false);
+          return;
+        }
+        if (agentPresence) {
+          takeOver();
+          return;
+        }
+        if (measureOpen) {
+          setMeasureOpen(false);
+          return;
+        }
+        if (contextView === "checks") {
+          setContextView("selection");
+          return;
+        }
+        if (
+          !contextPinned &&
+          (selected.length > 0 || partName || selectedConnection)
+        ) {
+          setSelected([]);
+          setPartName(null);
+          setSelectedConnection(null);
+          setBackTarget(null);
+        }
         return;
       }
-      if (agentPresence) takeOver();
+      if (
+        (event.key === "m" || event.key === "M") &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        scene
+      ) {
+        event.preventDefault();
+        setMeasureOpen((open) => !open);
+        return;
+      }
+      if (
+        (event.key === "f" || event.key === "F") &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        scene
+      ) {
+        event.preventDefault();
+        const visibleSelected = selected.filter((id) => !hidden.has(id));
+        if (!event.shiftKey && visibleSelected.length > 0) {
+          viewportApi.current?.focus(visibleSelected);
+        } else {
+          viewportApi.current?.camera({ fit: true });
+        }
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -896,6 +976,14 @@ function ProjectWorkbench({
     renderOpen,
     printParts,
     exportReview,
+    scene,
+    selected,
+    hidden,
+    measureOpen,
+    contextView,
+    contextPinned,
+    partName,
+    selectedConnection,
   ]);
 
   const waitForFrame = () =>
@@ -1256,6 +1344,11 @@ function ProjectWorkbench({
                     event.shiftKey || event.ctrlKey || event.metaKey,
                   )
             }
+            onDoubleClick={() => {
+              if (!isAssembly && !allHidden) {
+                viewportApi.current?.focus([node.id]);
+              }
+            }}
           >
             {isAssembly ? (
               <Boxes size={15} />
@@ -1401,6 +1494,23 @@ function ProjectWorkbench({
     );
   }
 
+  const hasContextContent =
+    contextView === "checks" ||
+    selected.length > 0 ||
+    Boolean(part) ||
+    Boolean(selectedConnection) ||
+    tab === "connections";
+  const contextVisible =
+    !activeGuide && inspectorOpen && (contextPinned || hasContextContent);
+
+  const changePair = (next: string[]) => {
+    setSelectedConnection(null);
+    setContextView("selection");
+    setBackTarget(null);
+    setPartName(null);
+    setSelected(next);
+  };
+
   const groups = useMemo(
     () => [...new Set(scene?.project.parts.map((p) => p.group) ?? [])],
     [scene],
@@ -1541,7 +1651,7 @@ function ProjectWorkbench({
         </div>
       </header>
       <div
-        className={`workspace${inspectorOpen && !activeGuide ? "" : " inspector-collapsed"}`}
+        className={`workspace${contextVisible ? "" : " inspector-collapsed"}`}
       >
         <aside className="navigator">
           <div className="panel-heading">
@@ -1650,6 +1760,14 @@ function ProjectWorkbench({
                               .slice(0, 1),
                           );
                         }}
+                        onDoubleClick={() => {
+                          const ids = scene.components
+                            .filter(
+                              (c) => c.part === p.name && !hidden.has(c.id),
+                            )
+                            .map((c) => c.id);
+                          if (ids.length) viewportApi.current?.focus(ids);
+                        }}
                       >
                         <Box size={15} />
                         <span>
@@ -1710,14 +1828,23 @@ function ProjectWorkbench({
             <button
               className="inspector-toggle"
               aria-label={
-                inspectorOpen ? "Collapse inspector" : "Expand inspector"
+                contextVisible ? "Collapse inspector" : "Expand inspector"
               }
-              title={inspectorOpen ? "Collapse inspector" : "Expand inspector"}
-              aria-expanded={inspectorOpen}
+              title={contextVisible ? "Collapse inspector" : "Expand inspector"}
+              aria-expanded={contextVisible}
               aria-controls="inspector-panel"
-              onClick={toggleInspector}
+              onClick={() => {
+                if (!contextVisible && !contextPinned && !hasContextContent) {
+                  setContextPinned(true);
+                  localStorage.setItem("cadkit.context.pinned", "true");
+                  setInspectorOpen(true);
+                  localStorage.setItem("cadkit.inspector", "open");
+                  return;
+                }
+                toggleInspector();
+              }}
             >
-              {inspectorOpen ? (
+              {contextVisible ? (
                 <ChevronRight size={16} />
               ) : (
                 <ChevronLeft size={16} />
@@ -1743,9 +1870,18 @@ function ProjectWorkbench({
                 hidden={hidden}
                 selected={selected}
                 measurement={previewActive ? null : measurement}
+                measuring={measuring}
+                measureError={measureError}
+                measureOpen={!activeGuide && measureOpen}
+                onMeasureToggle={() => setMeasureOpen((open) => !open)}
+                onChangePair={changePair}
                 previewOffsets={offsets}
+                previewActive={previewActive}
                 motionPlayer={activeGuide ? null : motionPlayer}
                 motionActive={!activeGuide && motionActive}
+                motionOpen={!activeGuide && motionOpen}
+                onMotionToggle={() => setMotionOpen((open) => !open)}
+                onMotionStart={resetHardwarePreview}
                 guide={guidePresentation}
                 onResetPreview={resetPreview}
                 connectionGuides={
@@ -1770,7 +1906,9 @@ function ProjectWorkbench({
                       }
                     : motionActive
                       ? { ids: [], color: highlights.color }
-                      : highlights
+                      : hoverHighlightIds.length > 0
+                        ? { ids: hoverHighlightIds, color: "#f1c789" }
+                        : highlights
                 }
                 api={viewportApi}
                 onClearAnnotations={() => setAnnotations([])}
@@ -1841,332 +1979,76 @@ function ProjectWorkbench({
             </div>
           )}
         </main>
-        <aside
-          id="inspector-panel"
-          className="inspector"
-          hidden={!inspectorOpen || !!activeGuide}
-        >
-          <div className="panel-heading">
-            <span>INSPECTOR</span>
-            {chosen && (
-              <button
-                title="Add note"
-                aria-label={`Annotate selected ${chosen.name}`}
-                onClick={() => addNote(chosen.id)}
-              >
-                <MessageSquare size={15} />
-              </button>
-            )}
-            {selected.length > 0 && (
-              <button
-                aria-label="Clear selection"
-                onClick={() => {
-                  setSelected([]);
-                  setPartName(null);
-                  setSelectedConnection(null);
-                }}
-              >
-                <X size={15} />
-              </button>
-            )}
-          </div>
-          <div className="inspector-content">
-            {motionPlayer && !activeGuide && (
-              <MotionPanel
-                player={motionPlayer}
-                onStart={resetHardwarePreview}
-              />
-            )}
-            {connection && selectedConnection && scene ? (
-              <ConnectionInspector
-                connection={connection}
-                kind={selectedConnection.kind}
-                scene={scene}
-                report={mechanicalReport}
-                onPick={pick}
-                onShowFinding={showFinding}
-                onSelect={selectConnection}
-                onFocus={() => {
-                  setHardwareView((before) => ({
-                    ...before,
-                    mode:
-                      selectedConnection.kind === "fastening"
-                        ? "selected"
-                        : before.mode,
-                    previewProgress: 0,
-                  }));
-                  isolate(connectionIds(connection));
-                }}
-                isolated={isIsolated(visibility, connectionIds(connection))}
-              />
-            ) : selected.length === 2 ? (
-              <div className="object-heading">
-                <span className="object-icon">
-                  <Ruler size={23} />
-                </span>
-                <h1>Clearance</h1>
-                <button
-                  className="quiet-button full-width isolate-button"
-                  aria-pressed={isIsolated(visibility, selected)}
-                  title={
-                    isIsolated(visibility, selected)
-                      ? "Restore visibility"
-                      : "Isolate pair"
-                  }
-                  onClick={() => isolate(selected)}
-                >
-                  <Crosshair size={14} />
-                  Isolate pair
-                </button>
-              </div>
-            ) : chosen || part ? (
-              <>
-                <div className="object-heading">
-                  <span className="object-icon">
-                    <Box size={23} />
-                  </span>
-                  <span className="eyebrow">
-                    {part ? "CADKIT PART" : "ASSEMBLY OBJECT"}
-                  </span>
-                  <h1 title={part?.description}>
-                    {title(part?.name ?? chosen!.name)}
-                  </h1>
-                </div>
-                <div className="tag-row">
-                  <span>{part?.material ?? chosen?.material}</span>
-                  <span>
-                    {chosen?.geometry === "mesh"
-                      ? "Mesh"
-                      : chosen
-                        ? "Native CAD"
-                        : "Part definition"}
-                  </span>
-                </div>
-                {part && (
-                  <section className="detail-section">
-                    <h2>Manufacturing</h2>
-                    <dl>
-                      <dt>Quantity</dt>
-                      <dd>{part.quantity}</dd>
-                      <dt>Group</dt>
-                      <dd>{title(part.group)}</dd>
-                      <dt>Print rotation</dt>
-                      <dd>
-                        {part.print_rotation
-                          .map((angle) => Number(angle.toFixed(2)))
-                          .join("°, ")}
-                        °
-                      </dd>
-                      {part.print_frame && (
-                        <>
-                          <dt>Print offset</dt>
-                          <dd>
-                            X {part.print_frame.origin[0]} mm, Y{" "}
-                            {part.print_frame.origin[1]} mm
-                          </dd>
-                        </>
-                      )}
-                      <dt>Use</dt>
-                      <dd>
-                        {part.production ? "Production" : "Optional / coupon"}
-                      </dd>
-                    </dl>
-                    {part.notes && (
-                      <details className="part-notes">
-                        <summary>Notes</summary>
-                        <div className="annotation-markdown">
-                          <AnnotationMarkdown text={part.notes} />
-                        </div>
-                      </details>
-                    )}
-                    <div className="part-actions">
-                      <button
-                        className="export-button"
-                        title="Export STL and native STEP in print orientation"
-                        disabled={exporting}
-                        onClick={() => void exportPart()}
-                      >
-                        <Download size={15} />
-                        {exporting ? "Exporting…" : "Export…"}
-                      </button>
-                      <button
-                        className="export-button"
-                        onClick={() => setPrintParts([part.name])}
-                      >
-                        <Printer size={15} />
-                        Print…
-                      </button>
-                    </div>
-                  </section>
-                )}
-                {chosen && (
-                  <section className="detail-section">
-                    <h2>
-                      Installed bounds <span>mm</span>
-                    </h2>
-                    <div className="dimension-grid">
-                      {["X", "Y", "Z"].map((axis, i) => (
-                        <div key={axis}>
-                          <span>{axis}</span>
-                          <strong>{chosen.size[i].toFixed(2)}</strong>
-                        </div>
-                      ))}
-                    </div>
-                    <dl>
-                      <dt>Volume</dt>
-                      <dd>{(chosen.volume_mm3 / 1000).toFixed(2)} cm³</dd>
-                      <dt>Instance</dt>
-                      <dd title={chosen.id}>{chosen.name}</dd>
-                    </dl>
-                    <button
-                      className="quiet-button full-width isolate-button"
-                      aria-pressed={isIsolated(visibility, selected)}
-                      title={
-                        isIsolated(visibility, selected)
-                          ? "Restore visibility"
-                          : "Isolate"
-                      }
-                      onClick={() => isolate(selected)}
-                    >
-                      <Crosshair size={14} />
-                      Isolate
-                    </button>
-                  </section>
-                )}
-              </>
-            ) : (
-              <div
-                className="inspector-empty"
-                title="Select an object or Part"
-                aria-label="No selection"
-              >
-                <span className="object-icon">
-                  <Crosshair size={24} />
-                </span>
-              </div>
-            )}
-            {scene &&
-              !connection &&
-              relatedConnections(mechanics, selected).length > 0 && (
-                <section className="detail-section related-connections">
-                  <h2>Connections</h2>
-                  {relatedConnections(mechanics, selected).map(
-                    ({ kind, connection: c }) => (
-                      <button
-                        key={`${kind}:${c.id}`}
-                        onClick={() => selectConnection(kind, c.id)}
-                      >
-                        <ConnectionIcon kind={kind} />
-                        {c.name}
-                      </button>
-                    ),
-                  )}
-                </section>
-              )}
-            {tab === "connections" && (
-              <ValidationPanel
-                report={mechanicalReport}
-                scene={scene ?? undefined}
-                busy={validating}
-                error={validationError}
-                onRun={() => void runValidation().catch(() => {})}
-                onPick={showFinding}
-              />
-            )}
-            <section className="measurement-section">
-              <h2>
-                <Ruler size={17} />
-                Measure
-                <button
-                  className="help-icon"
-                  title="Minimum distance between installed objects. Shift-click to select a pair."
-                  aria-label="Measurement help"
-                >
-                  <CircleHelp size={13} />
-                </button>
-                <span>mm</span>
-              </h2>
-              {previewActive && (
-                <button
-                  className="preview-measure-warning"
-                  onClick={resetPreview}
-                >
-                  <AlertTriangle size={13} />
-                  Return to installed pose
-                </button>
-              )}
-              {[0, 1].map((index) => (
-                <label className="measure-slot" key={index}>
-                  <span>{index ? "B" : "A"}</span>
-                  <select
-                    aria-label={`Measurement object ${index ? "B" : "A"}`}
-                    value={selected[index] ?? ""}
-                    disabled={previewActive}
-                    onChange={(event) => {
-                      setSelectedConnection(null);
-                      const next = [...selected];
-                      next[index] = event.target.value;
-                      setSelected(
-                        next
-                          .filter(Boolean)
-                          .filter(
-                            (value, position, values) =>
-                              values.indexOf(value) === position,
-                          ),
-                      );
-                      setPartName(null);
-                    }}
-                  >
-                    <option value="">—</option>
-                    {scene?.components.map((c) => (
-                      <option value={c.id} key={c.id}>
-                        {title(c.name)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ))}
-              {measuring && (
-                <p className="measurement-pending">
-                  <RefreshCw size={13} className="spin" />
-                  Measuring…
-                </p>
-              )}
-              {measureError && <p className="inline-error">{measureError}</p>}
-              {measurement && (
-                <div
-                  className="measurement-result"
-                  data-testid="measurement-result"
-                >
-                  <span>MINIMUM DISTANCE</span>
-                  <strong>
-                    {mm(measurement.minimum_mm)}
-                    <small>mm</small>
-                  </strong>
-                  <p>
-                    <Check size={12} />
-                    {measurement.method === "native" ? "Native CAD" : "≈ Mesh"}
-                  </p>
-                  <dl>
-                    <dt>Bounding-box centres</dt>
-                    <dd>{mm(measurement.center_distance_mm)}</dd>
-                    {["ΔX", "ΔY", "ΔZ"].map((axis, i) => (
-                      <div className="delta-row" key={axis}>
-                        <dt>{axis}</dt>
-                        <dd>{mm(measurement.center_delta_mm[i])}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                  {measurement.minimum_mm < 0.000001 && (
-                    <p title="Minimum distance alone cannot distinguish contact from overlap.">
-                      Contact / overlap
-                    </p>
-                  )}
-                </div>
-              )}
-            </section>
-          </div>
-        </aside>
+        <ContextPanel
+          open={contextVisible}
+          pinned={contextPinned}
+          onTogglePin={toggleContextPin}
+          contextView={contextView}
+          onOpenChecks={() => {
+            setContextView("checks");
+            setInspectorOpen(true);
+            localStorage.setItem("cadkit.inspector", "open");
+          }}
+          onCloseChecks={() => setContextView("selection")}
+          canBack={Boolean(backTarget && selectedConnection)}
+          onBack={() => {
+            if (!backTarget) return;
+            setSelectedConnection(null);
+            setSelected(backTarget.selected);
+            setPartName(backTarget.partName);
+            setBackTarget(null);
+            setHoverHighlightIds([]);
+          }}
+          tab={tab}
+          scene={scene}
+          mechanics={mechanics}
+          mechanicalReport={mechanicalReport}
+          validating={validating}
+          validationError={validationError}
+          onRunValidation={() => void runValidation().catch(() => {})}
+          onShowFinding={showFinding}
+          selected={selected}
+          chosen={chosen ?? null}
+          part={part ?? null}
+          connection={connection ?? null}
+          selectedConnection={selectedConnection}
+          onSelectConnection={(kind, id) =>
+            selectConnection(kind, id, true, true)
+          }
+          onPick={pick}
+          onClearSelection={() => {
+            setSelected([]);
+            setPartName(null);
+            setSelectedConnection(null);
+            setBackTarget(null);
+            setHoverHighlightIds([]);
+          }}
+          visibility={visibility}
+          hidden={hidden}
+          onIsolate={isolate}
+          onToggleComponentHidden={(id) =>
+            dispatchVisibility({ type: "toggle", ids: [id] })
+          }
+          onFocusIds={(ids) => viewportApi.current?.focus(ids)}
+          onIsolateConnection={(conn, kind) => {
+            setHardwareView((before) => ({
+              ...before,
+              mode: kind === "fastening" ? "selected" : before.mode,
+              previewProgress: 0,
+            }));
+            isolate(connectionIds(conn));
+          }}
+          onHoverIds={setHoverHighlightIds}
+          onAddNote={addNote}
+          measurement={measurement}
+          measuring={measuring}
+          measureError={measureError}
+          previewActive={previewActive}
+          onResetPreview={resetPreview}
+          exporting={exporting}
+          onExportPart={() => void exportPart()}
+          onPrintPart={(name) => setPrintParts([name])}
+        />
       </div>
       <footer className="status-bar">
         <div>
@@ -2201,7 +2083,9 @@ function ProjectWorkbench({
             <button
               className="status-validation"
               onClick={() => {
-                setTab("connections");
+                setContextView("checks");
+                setInspectorOpen(true);
+                localStorage.setItem("cadkit.inspector", "open");
                 void runValidation().catch(() => {});
               }}
               title="Check declared connections and installed collisions"

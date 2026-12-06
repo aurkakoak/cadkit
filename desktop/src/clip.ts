@@ -119,6 +119,22 @@ export function hasActiveClipPlanes(clip: ClipState): boolean {
   return clip.enabled && (clip.x.enabled || clip.y.enabled || clip.z.enabled);
 }
 
+export function isPointVisibleInClip(point: Vector3, clip: ClipState): boolean {
+  if (!hasActiveClipPlanes(clip)) return true;
+  const activeAxes = AXES.filter((axis) => clip[axis].enabled);
+  const kept = (axis: AxisKey) => {
+    const idx = axis === "x" ? 0 : axis === "y" ? 1 : 2;
+    const plane = clip[axis];
+    const coord = point.getComponent(idx);
+    return plane.flip
+      ? coord >= plane.offset - 1e-4
+      : coord <= plane.offset + 1e-4;
+  };
+  return clip.mode === "cutaway"
+    ? activeAxes.some(kept)
+    : activeAxes.every(kept);
+}
+
 const AXIS_VECTORS: readonly [Vector, Vector, Vector] = [
   [1, 0, 0],
   [0, 1, 0],

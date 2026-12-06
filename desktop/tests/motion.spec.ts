@@ -88,6 +88,8 @@ for (const kind of ["revolute", "slider"] as const) {
         page.getByText("Build up to date", { exact: true }),
       ).toBeVisible({ timeout: 60000 });
       const builds = await readFile(path.join(dir, "builds.txt"), "utf8");
+      await page.getByRole("button", { name: "Motion", exact: true }).click();
+      await page.getByRole("button", { name: "Measure", exact: true }).click();
       const angle = page.getByRole("slider", {
         name: `spin ${kind === "slider" ? "position" : "angle"}`,
       });

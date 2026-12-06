@@ -88,6 +88,7 @@ test("connections, selective hardware presentation and pre-print review stay dis
     const preview = page.getByLabel("Hardware assembly preview");
     await preview.press("End");
     await expect(page.locator(".assembly-preview-badge")).toBeVisible();
+    await page.getByRole("button", { name: "Measure", exact: true }).click();
     await expect(page.getByLabel("Measurement object A")).toBeDisabled();
     await page
       .getByRole("button", { name: "Check assembly", exact: true })
