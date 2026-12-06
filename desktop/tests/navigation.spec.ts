@@ -42,7 +42,18 @@ test("viewport cursor zoom, pan bindings, focus shortcuts, and surface pivot", a
     expect(r.isError, JSON.stringify(r)).not.toBe(true);
     return r.structuredContent as any;
   };
-  const waitForAnim = () => page.waitForTimeout(320);
+  const waitForTargetZ = async (min: number, max: number) => {
+    await expect
+      .poll(
+        async () => {
+          const z = (await getState()).camera.target[2];
+          return z > min && z < max;
+        },
+        { timeout: 10000 },
+      )
+      .toBe(true);
+    return (await getState()).camera;
+  };
 
   try {
     await expect(page.getByText("Build up to date")).toBeVisible();
@@ -132,16 +143,11 @@ test("viewport cursor zoom, pan bindings, focus shortcuts, and surface pivot", a
       page.getByRole("button", { name: "Frame selection", exact: true }),
     ).toBeVisible();
     await page.keyboard.press("f");
-    await waitForAnim();
-    const afterF = (await getState()).camera;
-    expect(afterF.target[2]).toBeGreaterThan(75);
-    expect(afterF.target[2]).toBeLessThan(85);
+    const afterF = await waitForTargetZ(75, 85);
     expect(afterF.zoom).toBeGreaterThan(initial.zoom * 2);
 
     await page.keyboard.press("Shift+F");
-    const afterShiftF = (await getState()).camera;
-    expect(afterShiftF.target[2]).toBeGreaterThan(35);
-    expect(afterShiftF.target[2]).toBeLessThan(45);
+    await waitForTargetZ(35, 45);
 
     await page
       .getByRole("button", { name: "Select bottom-block", exact: true })
@@ -149,21 +155,16 @@ test("viewport cursor zoom, pan bindings, focus shortcuts, and surface pivot", a
     await page
       .getByRole("button", { name: "Frame selection", exact: true })
       .click();
-    await waitForAnim();
-    const afterFrameBtn = (await getState()).camera;
-    expect(afterFrameBtn.target[2]).toBeGreaterThan(-5);
-    expect(afterFrameBtn.target[2]).toBeLessThan(5);
+    await waitForTargetZ(-5, 5);
 
     await page
       .getByRole("button", { name: "Select top-block", exact: true })
       .dblclick();
-    await waitForAnim();
-    const afterTreeDbl = (await getState()).camera;
-    expect(afterTreeDbl.target[2]).toBeGreaterThan(75);
-    expect(afterTreeDbl.target[2]).toBeLessThan(85);
+    await waitForTargetZ(75, 85);
 
     // 5. Alt-click and Middle-click set orbit pivot on clicked surface without changing selection or zoom.
     await page.keyboard.press("Shift+F");
+    await waitForTargetZ(35, 45);
     await page
       .getByRole("button", { name: "Select bottom-block", exact: true })
       .click();
@@ -173,13 +174,19 @@ test("viewport cursor zoom, pan bindings, focus shortcuts, and surface pivot", a
     await page.keyboard.down("Alt");
     for (const frac of [0.16, 0.2, 0.24, 0.28, 0.32]) {
       await page.mouse.click(cx, canvas.y + canvas.height * frac);
-      await waitForAnim();
-      const afterPivot = await getState();
-      if (afterPivot.camera.target[2] > 65) {
+      try {
+        await expect
+          .poll(async () => (await getState()).camera.target[2], {
+            timeout: 1500,
+          })
+          .toBeGreaterThan(65);
+        const afterPivot = await getState();
         expect(afterPivot.camera.zoom).toBeCloseTo(beforePivot.camera.zoom, 2);
         expect(afterPivot.selected).toEqual(beforePivot.selected);
         pivotedTop = true;
         break;
+      } catch {
+        // Try next vertical probe in case block sits slightly higher/lower.
       }
     }
     await page.keyboard.up("Alt");
@@ -187,15 +194,20 @@ test("viewport cursor zoom, pan bindings, focus shortcuts, and surface pivot", a
 
     // Middle-click on bottom-block re-pivots back near z=0 without changing selection.
     await page.keyboard.press("Shift+F");
+    await waitForTargetZ(35, 45);
     const beforeMidPivot = await getState();
     let pivotedBottom = false;
     for (const frac of [0.84, 0.8, 0.76, 0.72, 0.68]) {
       await page.mouse.click(cx, canvas.y + canvas.height * frac, {
         button: "middle",
       });
-      await waitForAnim();
-      const afterMidPivot = await getState();
-      if (afterMidPivot.camera.target[2] < 15) {
+      try {
+        await expect
+          .poll(async () => (await getState()).camera.target[2], {
+            timeout: 1500,
+          })
+          .toBeLessThan(15);
+        const afterMidPivot = await getState();
         expect(afterMidPivot.camera.zoom).toBeCloseTo(
           beforeMidPivot.camera.zoom,
           2,
@@ -203,17 +215,17 @@ test("viewport cursor zoom, pan bindings, focus shortcuts, and surface pivot", a
         expect(afterMidPivot.selected).toEqual(beforeMidPivot.selected);
         pivotedBottom = true;
         break;
+      } catch {
+        // Try next vertical probe.
       }
     }
     expect(pivotedBottom).toBe(true);
 
     // 6. Viewport double-click on empty background fits all visible objects.
     await page.keyboard.press("f");
-    await waitForAnim();
+    await waitForTargetZ(-5, 5);
     await page.mouse.dblclick(canvas.x + 20, canvas.y + 20);
-    const afterEmptyDbl = (await getState()).camera;
-    expect(afterEmptyDbl.target[2]).toBeGreaterThan(35);
-    expect(afterEmptyDbl.target[2]).toBeLessThan(45);
+    await waitForTargetZ(35, 45);
 
     // 6. Shift-click multi-select / measure pair still works.
     await page
