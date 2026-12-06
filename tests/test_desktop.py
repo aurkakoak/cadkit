@@ -225,3 +225,31 @@ def test_viewer_tree_names_match_encoded_ids_for_nested_hardware_and_compounds()
             check(child, path)
     check(snapshot["shapes"])
     assert snapshot["tree"]["children"][0]["name"] == "base/top-mount"
+
+
+def test_component_geometry_hash_tracks_geometry_edits():
+    def make_project(hole_x: float):
+        plate = (
+            cq.Workplane("XY")
+            .box(30, 30, 6)
+            .faces(">Z")
+            .workplane()
+            .center(hole_x, 0)
+            .hole(5)
+        )
+        part = Part("plate", lambda: plate, "PLA")
+        assembly = Assembly("fixture", (Component("plate", plate, "PLA", part="plate"),))
+        return Project("fixture", (part,), lambda: list(assembly.components()), assembly=lambda: assembly)
+
+    a = Session(make_project(0.0)).scene()["components"][0]
+    b = Session(make_project(0.0)).scene()["components"][0]
+    moved_hole = Session(make_project(4.0)).scene()["components"][0]
+
+    assert isinstance(a["geometry_hash"], str) and len(a["geometry_hash"]) == 16
+    assert a["geometry_hash"] == b["geometry_hash"]
+    # Moving an internal hole keeps bounds and volume identical, yet flips geometry_hash.
+    assert [v for pt in a["bounds"] for v in pt] == pytest.approx(
+        [v for pt in moved_hole["bounds"] for v in pt]
+    )
+    assert a["volume_mm3"] == pytest.approx(moved_hole["volume_mm3"], rel=1e-3)
+    assert a["geometry_hash"] != moved_hole["geometry_hash"]

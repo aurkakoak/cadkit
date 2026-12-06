@@ -114,6 +114,15 @@ const rawDefinitions = {
       z: clipPlane.optional(),
     }),
   },
+  compare: {
+    description:
+      "Read the automatic rebuild diff or switch revision comparison modes in the viewport without rebuilding Python. Omit arguments to read compare state and diff summary. mode='before' shows the previous baseline revision; mode='ghost' overlays translucent previous geometry for modified and removed components on top of the current build; mode='off' returns to the live build. pin locks the current baseline across subsequent rebuilds; changedOnly filters the navigator to changed items.",
+    schema: z.object({
+      mode: z.enum(["off", "before", "ghost"]).optional(),
+      pin: z.boolean().optional(),
+      changedOnly: z.boolean().optional(),
+    }),
+  },
   set_variants: {
     description:
       "Select design alternatives from get_state.project.variants. Builds or restores a cached configuration and returns its new revision. Unspecified choices retain their current values.",

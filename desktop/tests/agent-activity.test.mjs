@@ -89,6 +89,9 @@ test("read-only and quiet classifications match view mutation semantics", () => 
   assert.equal(isReadOnlyMethod("clip", {}), true);
   assert.equal(isReadOnlyMethod("clip", { mode: "cutaway" }), false);
   assert.equal(isReadOnlyMethod("clip", { enabled: false }), false);
+  assert.equal(isReadOnlyMethod("compare", {}), true);
+  assert.equal(isReadOnlyMethod("compare", { mode: "ghost" }), false);
+  assert.equal(isReadOnlyMethod("compare", { changedOnly: true }), false);
   assert.equal(isReadOnlyMethod("select", { ids: ["/root/pair/left"] }), false);
 });
 
@@ -103,6 +106,14 @@ test("describeAction prefers optional reason and falls back to terse labels", ()
     describeAction("clip", { x: { enabled: true, offset: 0 } }),
     "Clip X",
   );
+  assert.equal(describeAction("compare", { mode: "before" }), "Before");
+  assert.equal(describeAction("compare", { mode: "ghost" }), "Ghost");
+  assert.equal(describeAction("compare", { mode: "off" }), "After");
+  assert.equal(
+    describeAction("compare", { changedOnly: true }),
+    "Filter changed",
+  );
+  assert.equal(describeAction("compare", { pin: true }), "Pin baseline");
   assert.equal(
     describeAction(
       "measure",

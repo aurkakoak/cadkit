@@ -53,6 +53,12 @@ export function isReadOnlyMethod(method, params = {}) {
       p.z === undefined
     );
   }
+  if (method === "compare") {
+    const p = params ?? {};
+    return (
+      p.mode === undefined && p.pin === undefined && p.changedOnly === undefined
+    );
+  }
   if (method === "measure" || method === "section_view") {
     return params?.show === false;
   }
@@ -138,6 +144,16 @@ export function describeAction(method, params = {}, reason) {
         .map((k) => k.toUpperCase());
       if (axes.length) return `Clip ${axes.join(", ")}`;
       return params.mode === "slice" ? "3D slice" : "3D cutaway";
+    }
+    case "compare": {
+      if (params.mode === "before") return "Before";
+      if (params.mode === "ghost") return "Ghost";
+      if (params.mode === "off") return "After";
+      if (params.changedOnly === true) return "Filter changed";
+      if (params.changedOnly === false) return "Show all";
+      if (params.pin === true) return "Pin baseline";
+      if (params.pin === false) return "Unpin baseline";
+      return "Compare";
     }
     case "set_variants": {
       const pairs = Object.entries(params.selection ?? {}).map(

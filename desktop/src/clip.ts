@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Plane, Vector3 } from "three";
 import type { Viewer } from "three-cad-viewer";
 import type { ClipCommand, ClipState, Component, Vector } from "./types";
 
@@ -117,6 +117,21 @@ export function mergeClipCommand(
 
 export function hasActiveClipPlanes(clip: ClipState): boolean {
   return clip.enabled && (clip.x.enabled || clip.y.enabled || clip.z.enabled);
+}
+
+export function activeThreeClipPlanes(clip: ClipState | undefined): Plane[] {
+  if (!clip || !hasActiveClipPlanes(clip)) return [];
+  const planes: Plane[] = [];
+  AXES.forEach((key, idx) => {
+    const plane = clip[key];
+    if (!plane.enabled) return;
+    const [ax, ay, az] = AXIS_VECTORS[idx];
+    const sign = plane.flip ? 1 : -1;
+    const normal = new Vector3(ax * sign, ay * sign, az * sign);
+    const constant = plane.flip ? -plane.offset : plane.offset;
+    planes.push(new Plane(normal, constant));
+  });
+  return planes;
 }
 
 export function isPointVisibleInClip(point: Vector3, clip: ClipState): boolean {

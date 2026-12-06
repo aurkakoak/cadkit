@@ -38,6 +38,8 @@ import {
   Grid2X2,
   Layers2,
   LocateFixed,
+  Pin,
+  PinOff,
   Play,
   Ruler,
   CircleHelp,
@@ -51,6 +53,8 @@ import type {
   Annotation,
   AgentCursorState,
   ClipState,
+  CompareMode,
+  DiffStatus,
   ViewportApi,
   Vector,
   ViewportTimings,
@@ -65,11 +69,17 @@ import { ClipPanel } from "./ClipPanel";
 import { MotionPanel } from "./MotionPanel";
 import { MeasureHud } from "./MeasureHud";
 import {
+  activeThreeClipPlanes,
   applyClipToViewer,
   defaultClipState,
   isPointVisibleInClip,
   sceneBounds,
 } from "./clip";
+import {
+  buildGhostGroup,
+  decodeBaselineShapes,
+  disposeGhostGroup,
+} from "./ghost";
 import type { SectionView as Drawing } from "./types";
 import { guideCamera, type GuidePresentation } from "./guides";
 
@@ -93,6 +103,15 @@ interface Props {
   hideAgentOverlay?: boolean;
   clip?: ClipState;
   onClipChange?: (next: ClipState) => void;
+  retainSceneKey?: string;
+  compareAvailable?: boolean;
+  compareMode?: CompareMode;
+  baselinePinned?: boolean;
+  onCompareModeChange?: (mode: CompareMode) => void;
+  onToggleBaselinePin?: () => void;
+  ghostScene?: Snapshot | null;
+  ghostTargets?: Map<string, DiffStatus>;
+  diffPulse?: { revision: string; added: string[]; modified: string[] } | null;
   highlights: { ids: string[]; color: string };
   api: React.RefObject<ViewportApi | null>;
   previewOffsets: Map<string, Vector>;
@@ -111,6 +130,10 @@ interface Props {
   onPick: (id: string, multiple: boolean) => void;
   onError: (message: string) => void;
   onReady?: (revision: string, timings: ViewportTimings) => void;
+}
+
+export function sceneViewKey(scene: Snapshot): string {
+  return `${scene.source_generation ?? 0}:${scene.geometry_revision ?? scene.revision}`;
 }
 
 export function Viewport(props: Props) {
@@ -505,10 +528,14 @@ export function Viewport(props: Props) {
     const started = performance.now();
     try {
       const camera = instance.current?.getCameraLocationSettings();
-      const key = props.scene.geometry_revision ?? props.scene.revision;
+      const key = sceneViewKey(props.scene);
+      const retain = latest.current.retainSceneKey;
       if (generation.current !== props.scene.source_generation) {
-        for (const prepared of views.current.values()) prepared.dispose();
-        views.current.clear();
+        for (const [k, prepared] of views.current.entries()) {
+          if (k === key || k === retain) continue;
+          prepared.dispose();
+          views.current.delete(k);
+        }
         generation.current = props.scene.source_generation;
       }
       for (const prepared of views.current.values())
@@ -564,10 +591,17 @@ export function Viewport(props: Props) {
           RIGHT: MOUSE.PAN,
         };
       }
-      while (views.current.size > 3) {
-        const oldest = views.current.keys().next().value!;
-        views.current.get(oldest)!.dispose();
-        views.current.delete(oldest);
+      while (views.current.size > 4) {
+        let evicted = false;
+        for (const candidate of views.current.keys()) {
+          if (candidate !== key && candidate !== retain) {
+            views.current.get(candidate)!.dispose();
+            views.current.delete(candidate);
+            evicted = true;
+            break;
+          }
+        }
+        if (!evicted) break;
       }
       viewer.resizeCadView(
         host.current!.clientWidth,
@@ -878,11 +912,170 @@ export function Viewport(props: Props) {
     ready,
   ]);
 
+  const decodedGhost = useMemo(
+    () =>
+      props.ghostScene ? decodeBaselineShapes(props.ghostScene.shapes) : null,
+    [props.ghostScene],
+  );
+
+  useEffect(() => {
+    const viewer = instance.current;
+    if (
+      !viewer ||
+      !ready ||
+      props.motionActive ||
+      props.compareMode !== "ghost" ||
+      !decodedGhost ||
+      !props.ghostTargets?.size
+    )
+      return;
+    const visibleTargets = new Map<string, DiffStatus>();
+    for (const [id, status] of props.ghostTargets) {
+      if (status === "removed" || !props.hidden.has(id)) {
+        visibleTargets.set(id, status);
+      }
+    }
+    if (!visibleTargets.size) return;
+    const ghostGroup = buildGhostGroup(
+      decodedGhost,
+      visibleTargets,
+      props.theme,
+      activeThreeClipPlanes(props.clip),
+      props.clip?.mode === "cutaway",
+    );
+    viewer.scene.add(ghostGroup);
+    viewer.update(true);
+    return () => {
+      disposeGhostGroup(ghostGroup);
+      if (viewer.ready && instance.current === viewer) viewer.update(true);
+    };
+  }, [
+    decodedGhost,
+    props.compareMode,
+    props.ghostTargets,
+    props.hidden,
+    props.theme,
+    props.clip,
+    props.motionActive,
+    ready,
+  ]);
+
+  useEffect(() => {
+    const viewer = instance.current;
+    const pulse = props.diffPulse;
+    if (
+      !viewer ||
+      !ready ||
+      !pulse ||
+      pulse.revision !== props.scene.revision ||
+      props.compareMode === "before" ||
+      props.motionActive
+    )
+      return;
+    const items: { id: string; color: string }[] = [
+      ...pulse.added.map((id) => ({
+        id,
+        color: props.theme === "dark" ? "#6ee7b7" : "#15803d",
+      })),
+      ...pulse.modified.map((id) => ({
+        id,
+        color: props.theme === "dark" ? "#fbbf24" : "#d97706",
+      })),
+    ].slice(0, 40);
+    if (!items.length) return;
+
+    const group = new Group();
+    group.name = "cadkit-diff-pulse";
+    const materials: LineBasicMaterial[] = [];
+    for (const { id, color } of items) {
+      const component = displayedRef.current.components.find(
+        (c) => c.id === id,
+      );
+      if (!component || latest.current.hidden.has(id)) continue;
+      const [lo, hi] = component.bounds;
+      const box = new Box3Helper(
+        new Box3(new Vector3(...lo), new Vector3(...hi)),
+        color,
+      );
+      const mats = (
+        Array.isArray(box.material) ? box.material : [box.material]
+      ) as LineBasicMaterial[];
+      for (const mat of mats) {
+        mat.transparent = true;
+        mat.opacity = 0.85;
+        mat.depthTest = false;
+        materials.push(mat);
+      }
+      box.renderOrder = 19;
+      group.add(box);
+    }
+    if (!materials.length) return;
+
+    viewer.scene.add(group);
+    viewer.update(true);
+
+    const reduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    let frame = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
+
+    const cleanup = () => {
+      if (disposed) return;
+      disposed = true;
+      if (frame) cancelAnimationFrame(frame);
+      if (timer) clearTimeout(timer);
+      group.removeFromParent();
+      group.traverse((object) => {
+        if (object instanceof Line) {
+          object.geometry.dispose();
+          const mats = Array.isArray(object.material)
+            ? object.material
+            : [object.material];
+          mats.forEach((m) => m.dispose());
+        }
+      });
+      if (viewer.ready && instance.current === viewer) viewer.update(true);
+    };
+
+    if (reduced) {
+      timer = setTimeout(cleanup, 1100);
+    } else {
+      const started = performance.now();
+      const duration = 1800;
+      const step = (now: number) => {
+        if (disposed || !viewer.ready || instance.current !== viewer) {
+          cleanup();
+          return;
+        }
+        const t = Math.min(1, (now - started) / duration);
+        const opacity = 0.85 * (1 - t * t);
+        for (const mat of materials) mat.opacity = opacity;
+        viewer.update(true);
+        if (t < 1) frame = requestAnimationFrame(step);
+        else cleanup();
+      };
+      frame = requestAnimationFrame(step);
+    }
+    return cleanup;
+  }, [
+    props.diffPulse,
+    props.scene.revision,
+    props.compareMode,
+    props.motionActive,
+    props.theme,
+    ready,
+  ]);
+
   return (
     <div className="viewport" data-testid="viewport">
       <div className="viewport-host" ref={host} />
       <div className="viewport-heading">
-        <span className="live-dot" /> ASSEMBLY VIEW{" "}
+        <span
+          className={`live-dot${props.compareMode === "before" ? " before" : ""}`}
+        />{" "}
+        {props.compareMode === "before" ? "BEFORE" : "ASSEMBLY VIEW"}{" "}
         <span className="viewport-separator">/</span> mm
       </div>
       {(props.previewOffsets.size > 0 || props.motionActive) && (
@@ -895,6 +1088,79 @@ export function Viewport(props: Props) {
           <span>↺</span>
         </button>
       )}
+      {props.compareAvailable &&
+        props.onCompareModeChange &&
+        !props.hideAgentOverlay && (
+          <div
+            className="compare-bar"
+            role="group"
+            aria-label="Compare revisions"
+            data-testid="compare-bar"
+          >
+            <button
+              className={props.compareMode === "before" ? "active before" : ""}
+              aria-pressed={props.compareMode === "before"}
+              title="Before (B)"
+              data-testid="compare-before"
+              onClick={() =>
+                props.onCompareModeChange!(
+                  props.compareMode === "before" ? "off" : "before",
+                )
+              }
+            >
+              Before
+            </button>
+            <button
+              className={
+                !props.compareMode || props.compareMode === "off"
+                  ? "active"
+                  : ""
+              }
+              aria-pressed={!props.compareMode || props.compareMode === "off"}
+              title="After"
+              data-testid="compare-after"
+              onClick={() => props.onCompareModeChange!("off")}
+            >
+              After
+            </button>
+            <button
+              className={props.compareMode === "ghost" ? "active ghost" : ""}
+              aria-pressed={props.compareMode === "ghost"}
+              title="Ghost (G)"
+              data-testid="compare-ghost"
+              onClick={() =>
+                props.onCompareModeChange!(
+                  props.compareMode === "ghost" ? "off" : "ghost",
+                )
+              }
+            >
+              Ghost
+            </button>
+            {props.onToggleBaselinePin && (
+              <>
+                <span className="compare-divider" />
+                <button
+                  className={`compare-pin${props.baselinePinned ? " active" : ""}`}
+                  aria-label={
+                    props.baselinePinned ? "Unpin baseline" : "Pin baseline"
+                  }
+                  aria-pressed={Boolean(props.baselinePinned)}
+                  title={
+                    props.baselinePinned ? "Unpin baseline" : "Pin baseline"
+                  }
+                  data-testid="compare-pin"
+                  onClick={props.onToggleBaselinePin}
+                >
+                  {props.baselinePinned ? (
+                    <PinOff size={13} />
+                  ) : (
+                    <Pin size={13} />
+                  )}
+                </button>
+              </>
+            )}
+          </div>
+        )}
       <div className="view-tools" aria-label="Viewport controls">
         <button
           title="Fit visible objects (Shift+F)"
@@ -1013,7 +1279,7 @@ export function Viewport(props: Props) {
           </button>
         )}
         <button
-          title="Drag: orbit · Right/Middle/Shift-drag: pan · Scroll: zoom to cursor · Alt/Middle-click: pivot · Double-click/F: focus · M: measure · Shift-click: measure pair"
+          title="Drag: orbit · Right/Middle/Shift-drag: pan · Scroll: zoom to cursor · Alt/Middle-click: pivot · Double-click/F: focus · M: measure · B: before · G: ghost · Shift-click: measure pair"
           aria-label="Viewport shortcuts"
         >
           <CircleHelp size={16} />

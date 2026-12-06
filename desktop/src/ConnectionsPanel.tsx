@@ -31,6 +31,7 @@ import type {
   MechanicalFinding,
   MechanicalReport,
   Mechanics,
+  SceneDiff,
   Snapshot,
 } from "./types";
 
@@ -64,6 +65,8 @@ export function ConnectionsPanel({
   mechanics,
   selected,
   search,
+  diff,
+  changedOnly,
   report,
   onSelect,
   onValidate,
@@ -72,6 +75,8 @@ export function ConnectionsPanel({
   mechanics: Mechanics;
   selected: ConnectionSelection | null;
   search: string;
+  diff?: SceneDiff | null;
+  changedOnly?: boolean;
   report: MechanicalReport | null;
   onSelect: (kind: ConnectionKind, id: string) => void;
   onValidate: () => void;
@@ -79,20 +84,27 @@ export function ConnectionsPanel({
 }) {
   return (
     <div className="connections-list">
-      {connectionKinds.map((kind) => (
-        <section className="parts-group" key={kind}>
-          <h3>
-            <ConnectionIcon kind={kind} />
-            {plural[kind]}{" "}
-            <small>{connectionList(mechanics, kind).length}</small>
-          </h3>
-          {connectionList(mechanics, kind)
-            .filter((c) =>
-              `${c.name} ${c.description} ${c.kind}`
-                .toLowerCase()
-                .includes(search.toLowerCase()),
-            )
-            .map((c) => {
+      {connectionKinds.map((kind) => {
+        const items = connectionList(mechanics, kind).filter((c) => {
+          if (
+            !`${c.name} ${c.description} ${c.kind}`
+              .toLowerCase()
+              .includes(search.toLowerCase())
+          )
+            return false;
+          if (!changedOnly || !diff) return true;
+          return (
+            Boolean(diff.connections[`${kind}:${c.id}`]) ||
+            c.component_ids.some((id) => Boolean(diff.byId[id]))
+          );
+        });
+        return (
+          <section className="parts-group" key={kind}>
+            <h3>
+              <ConnectionIcon kind={kind} />
+              {plural[kind]} <small>{items.length}</small>
+            </h3>
+            {items.map((c) => {
               const findings = connectionFindings(report, kind, c);
               const status = findings.some((f) => f.status === "fail")
                 ? "fail"
@@ -100,11 +112,17 @@ export function ConnectionsPanel({
                     !findings.length
                   ? "unverified"
                   : "pass";
+              const diffStatus =
+                diff?.connections[`${kind}:${c.id}`] ??
+                (c.component_ids.some((id) => Boolean(diff?.byId[id]))
+                  ? "modified"
+                  : undefined);
               return (
                 <button
                   key={c.id}
                   data-connection-id={c.id}
                   data-connection-kind={kind}
+                  data-diff-status={diffStatus}
                   className={`part-row connection-row ${selected?.kind === kind && selected.id === c.id ? "active" : ""}`}
                   aria-label={`Inspect ${kind} ${c.name}`}
                   onClick={() => onSelect(kind, c.id)}
@@ -117,6 +135,20 @@ export function ConnectionsPanel({
                       {"hardware" in c ? ` · ${c.sites.length} sites` : ""}
                     </small>
                   </span>
+                  {diffStatus && (
+                    <span
+                      className={`diff-badge ${diffStatus}`}
+                      title={
+                        diffStatus === "added"
+                          ? "Added"
+                          : diffStatus === "removed"
+                            ? "Removed"
+                            : "Modified"
+                      }
+                    >
+                      {diffStatus === "added" ? "+" : "~"}
+                    </span>
+                  )}
                   <span
                     className={`connection-status ${status}`}
                     title={
@@ -138,11 +170,14 @@ export function ConnectionsPanel({
                 </button>
               );
             })}
-          {!connectionList(mechanics, kind).length && (
-            <div className="connection-empty">None declared</div>
-          )}
-        </section>
-      ))}
+            {!items.length && (
+              <div className="connection-empty">
+                {changedOnly ? "Unchanged" : "None declared"}
+              </div>
+            )}
+          </section>
+        );
+      })}
       {mechanics.hardware_bom.length > 0 && (
         <section className="parts-group hardware-bom">
           <h3>
