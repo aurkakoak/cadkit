@@ -177,7 +177,7 @@ test("viewport cursor zoom, pan bindings, focus shortcuts, and surface pivot", a
       try {
         await expect
           .poll(async () => (await getState()).camera.target[2], {
-            timeout: 1500,
+            timeout: 2500,
           })
           .toBeGreaterThan(65);
         const afterPivot = await getState();
@@ -204,7 +204,7 @@ test("viewport cursor zoom, pan bindings, focus shortcuts, and surface pivot", a
       try {
         await expect
           .poll(async () => (await getState()).camera.target[2], {
-            timeout: 1500,
+            timeout: 2500,
           })
           .toBeLessThan(15);
         const afterMidPivot = await getState();

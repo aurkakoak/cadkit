@@ -308,12 +308,13 @@ export function Viewport(props: Props) {
         focusIds(viewer, ids);
       },
       camera(params = {}) {
-        stopCameraAnim();
+        const mutating = Object.keys(params).length > 0;
         if (!viewer.ready || instance.current !== viewer) {
-          if (Object.keys(params).length)
-            throw new Error("Viewport is loading");
+          if (mutating) throw new Error("Viewport is loading");
           return null;
         }
+        if (!mutating) return viewer.getCameraLocationSettings();
+        stopCameraAnim();
         if (params.preset) viewer.presetCamera(params.preset);
         if (params.fit) {
           viewer.centerVisibleObjects();
