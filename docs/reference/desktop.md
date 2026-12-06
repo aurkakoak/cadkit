@@ -138,16 +138,23 @@ The viewer reveals parts in installed positions, preserving the model geometry.
 See [assembly guides](../how-to/assembly-guides.md) for the code contract and
 print export. `get_state.guide` identifies the active guide and step.
 
-## 3D cutaway and live agent presence
+## 3D cutaway, rebuild diff, and live agent presence
 
 Use **3D cutaway** in the viewport toolbar (or the `clip` MCP tool) for live
 stencil-capped 3D clipping without modifying model geometry. `mode: "cutaway"`
 cuts a 90° corner quadrant (intersection of active planes); `mode: "slice"`
 cuts half-spaces (union). `caps` toggles solid object-colored cut faces.
 
+Every rebuild automatically diffs the new snapshot against the previous build
+(or a pinned baseline). Added (`+`), modified (`~`), and removed (`−`) items
+appear in the navigator with a **Changed** filter chip, and the viewport offers
+instant zero-rebuild **Before** (`B`), **After**, and translucent CAD-edge
+**Ghost** (`G`) comparison modes.
+
 | Tool | Arguments | Behavior |
 | --- | --- | --- |
 | `clip` | optional `enabled`, `mode` (`cutaway` \| `slice`), `caps`, `x`/`y`/`z` (`{enabled, offset, flip}`) | Configure live 3D cutaway or clipping planes in world mm; omit arguments to read `get_state.clip` |
+| `compare` | optional `mode` (`off` \| `before` \| `ghost`), `pin`, `changedOnly` | Read `get_state.diff` / `get_state.compare` or switch instant Before/After/Ghost comparison and Changed filter without rebuilding |
 
 Every MCP tool also accepts an optional short `reason` string (≤ 80 chars)
 displayed on the live 3D agent cursor, viewport presence strip, and **Activity**

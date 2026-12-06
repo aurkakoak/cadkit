@@ -17,6 +17,12 @@
   --ai: #9c82f8;
   --ai-bg: rgba(156, 130, 248, 0.16);
   --ai-border: rgba(156, 130, 248, 0.45);
+  --diff-added: #6ee7b7;
+  --diff-added-bg: rgba(110, 231, 183, 0.14);
+  --diff-modified: #fbbf24;
+  --diff-modified-bg: rgba(251, 191, 36, 0.14);
+  --diff-removed: #f87171;
+  --diff-removed-bg: rgba(248, 113, 113, 0.14);
   --shadow: 0 5px 28px #0003;
   background: var(--bg);
   color: var(--text);
@@ -42,6 +48,12 @@
   --ai: #6d47e8;
   --ai-bg: rgba(109, 71, 232, 0.1);
   --ai-border: rgba(109, 71, 232, 0.35);
+  --diff-added: #15803d;
+  --diff-added-bg: rgba(21, 128, 61, 0.12);
+  --diff-modified: #b45309;
+  --diff-modified-bg: rgba(180, 83, 9, 0.12);
+  --diff-removed: #dc2626;
+  --diff-removed-bg: rgba(220, 38, 38, 0.12);
   --shadow: 0 5px 28px #24332f10;
 }
 * {
@@ -2704,7 +2716,8 @@ dd {
 .canvas-panel:has(.agent-presence-bar) .assembly-preview-badge {
   top: 46px;
 }
-.canvas-panel:has(.agent-presence-bar) .view-tools {
+.canvas-panel:has(.agent-presence-bar) .view-tools,
+.canvas-panel:has(.agent-presence-bar) .compare-bar {
   top: 79px;
 }
 .canvas-panel:has(.agent-presence-bar) .viewport-huds {
@@ -3620,4 +3633,169 @@ dd {
   border-color: var(--accent);
   background: var(--accent-bg);
   color: var(--accent);
+}
+
+/* Automatic rebuild diff & revision compare */
+.diff-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px 7px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.diff-filter-chip {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  gap: 5px;
+}
+.diff-filter-chip small {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+.diff-filter-chip.active {
+  border-color: var(--diff-modified);
+  background: var(--diff-modified-bg);
+  color: var(--diff-modified);
+}
+.diff-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.diff-count.added {
+  color: var(--diff-added);
+}
+.diff-count.modified {
+  color: var(--diff-modified);
+}
+.diff-count.removed {
+  color: var(--diff-removed);
+}
+.diff-dismiss {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  color: var(--quiet);
+  border-radius: 4px;
+}
+.diff-dismiss:hover {
+  color: var(--text);
+}
+.diff-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.diff-badge.added {
+  color: var(--diff-added);
+  background: var(--diff-added-bg);
+}
+.diff-badge.modified {
+  color: var(--diff-modified);
+  background: var(--diff-modified-bg);
+}
+.diff-badge.removed {
+  color: var(--diff-removed);
+  background: var(--diff-removed-bg);
+}
+.diff-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--diff-modified);
+  flex-shrink: 0;
+}
+.diff-removed-section {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.diff-removed-section h3 {
+  padding: 4px 12px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--diff-removed);
+}
+.diff-removed-row {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 5px 12px;
+  color: var(--muted);
+  border-radius: 0;
+  text-align: left;
+}
+.diff-removed-row > span:first-of-type {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: line-through;
+  opacity: 0.8;
+}
+.live-dot.before {
+  background: var(--diff-modified);
+  box-shadow: 0 0 0 3px var(--diff-modified-bg);
+}
+.compare-bar {
+  position: absolute;
+  top: 57px;
+  right: 20px;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  box-shadow: var(--shadow);
+  padding: 4px;
+}
+.compare-bar button {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.compare-bar button.active {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+.compare-bar button.active.before,
+.compare-bar button.active.ghost {
+  background: var(--diff-modified-bg);
+  color: var(--diff-modified);
+}
+.compare-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+  margin: 0 2px;
+}
+.compare-pin {
+  width: 26px;
+  padding: 0 !important;
 }

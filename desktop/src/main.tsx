@@ -67,12 +67,19 @@ import {
   type AgentPresenceState,
 } from "./AgentPresence";
 import { defaultClipState, mergeClipCommand, sceneBounds } from "./clip";
+import {
+  diffScenes,
+  formatComponentDiffTitle,
+  serializeDiffForState,
+} from "./diff";
 import { initialVisibility, isIsolated, visibilityReducer } from "./visibility";
 import type {
   AgentActivityEntry,
   AgentCursorState,
   ClipState,
+  CompareMode,
   Component,
+  DiffStatus,
   Measurement,
   Snapshot,
   Status,
@@ -403,6 +410,35 @@ function ProjectWorkbench({
     throw new Error("View is loading");
   });
   const currentRevision = useRef("");
+  const sceneRef = useRef<Snapshot | null>(null);
+  const [baselineScene, setBaselineScene] = useState<Snapshot | null>(null);
+  const [baselinePinned, setBaselinePinned] = useState(false);
+  const baselinePinnedRef = useRef(false);
+  baselinePinnedRef.current = baselinePinned;
+  const baselineSceneRef = useRef<Snapshot | null>(null);
+  baselineSceneRef.current = baselineScene;
+  const [compareMode, setCompareMode] = useState<CompareMode>("off");
+  const compareModeRef = useRef<CompareMode>("off");
+  compareModeRef.current = compareMode;
+  const [changedOnly, setChangedOnly] = useState(false);
+  const [diffDismissed, setDiffDismissed] = useState(false);
+  const [diffPulse, setDiffPulse] = useState<{
+    revision: string;
+    added: string[];
+    modified: string[];
+  } | null>(null);
+  const rawDiff = useMemo(
+    () => (baselineScene && scene ? diffScenes(baselineScene, scene) : null),
+    [baselineScene, scene],
+  );
+  const sceneDiff = diffDismissed ? null : rawDiff;
+  const ghostTargets = useMemo(() => {
+    const map = new Map<string, DiffStatus>();
+    if (!rawDiff) return map;
+    for (const item of rawDiff.modified) map.set(item.id, "modified");
+    for (const item of rawDiff.removed) map.set(item.id, "removed");
+    return map;
+  }, [rawDiff]);
   const shapeCache = useRef(new Map<string, Snapshot["shapes"]>());
   const shapeGeneration = useRef<number | undefined>(undefined);
   const measureSequence = useRef(0);
@@ -426,8 +462,54 @@ function ProjectWorkbench({
       shapeCache.current.delete(shapeCache.current.keys().next().value!);
     next = { ...next, shapes };
     if (currentRevision.current === next.revision) return;
+    const prevScene = sceneRef.current;
     currentRevision.current = next.revision;
+    sceneRef.current = next;
     setScene(next);
+    if (prevScene) {
+      const effectiveBaseline =
+        baselinePinnedRef.current && baselineSceneRef.current
+          ? baselineSceneRef.current
+          : prevScene;
+      if (!baselinePinnedRef.current || !baselineSceneRef.current) {
+        setBaselineScene(prevScene);
+      }
+      setDiffDismissed(false);
+      if (compareModeRef.current === "before") setCompareMode("off");
+      const nextDiff = diffScenes(effectiveBaseline, next);
+      if (nextDiff.changedIds.length > 0) {
+        setDiffPulse({
+          revision: next.revision,
+          added: nextDiff.added.map((c) => c.id),
+          modified: nextDiff.modified.map((m) => m.id),
+        });
+      } else {
+        setDiffPulse(null);
+      }
+      if (nextDiff.totalChanged === 0) {
+        setChangedOnly(false);
+      }
+      if (
+        nextDiff.totalChanged > 0 ||
+        Object.keys(nextDiff.connections).length > 0 ||
+        nextDiff.parameters.length > 0
+      ) {
+        setAgentHistory((before) => [
+          ...before.slice(-49),
+          {
+            id: -Date.now(),
+            phase: "done",
+            author: "build",
+            method: "rebuild",
+            label: "Rebuilt",
+            detail: nextDiff.summary,
+            targetIds: nextDiff.changedIds,
+            point: null,
+            time: Date.now(),
+          },
+        ]);
+      }
+    }
     if (!clipInitialized.current) {
       clipInitialized.current = true;
       setClip(defaultClipState(sceneBounds(next.components), "cutaway", false));
@@ -669,7 +751,8 @@ function ProjectWorkbench({
         hidden.size ||
         highlights.ids.length ||
         annotations.length ||
-        previewActive)
+        previewActive ||
+        compareMode !== "off")
     )
       return;
     void window.cadkit
@@ -860,6 +943,14 @@ function ProjectWorkbench({
     measureError,
     camera: viewportApi.current?.camera() ?? null,
     clip,
+    compare: {
+      available: Boolean(baselineScene),
+      mode: compareMode,
+      pinned: baselinePinned,
+      baselineRevision: baselineScene?.revision ?? null,
+      changedOnly,
+    },
+    diff: serializeDiffForState(rawDiff),
     viewport: viewportApi.current?.rectangle() ?? null,
   });
   const setFollow = (enabled: boolean) => {
@@ -952,6 +1043,32 @@ function ProjectWorkbench({
         return;
       }
       if (
+        (event.key === "b" || event.key === "B") &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        baselineScene &&
+        !activeGuide
+      ) {
+        event.preventDefault();
+        setCompareMode((mode) => (mode === "before" ? "off" : "before"));
+        return;
+      }
+      if (
+        (event.key === "g" || event.key === "G") &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        baselineScene &&
+        !activeGuide
+      ) {
+        event.preventDefault();
+        setCompareMode((mode) => (mode === "ghost" ? "off" : "ghost"));
+        return;
+      }
+      if (
         (event.key === "f" || event.key === "F") &&
         !event.ctrlKey &&
         !event.metaKey &&
@@ -984,6 +1101,8 @@ function ProjectWorkbench({
     contextPinned,
     partName,
     selectedConnection,
+    baselineScene,
+    activeGuide,
   ]);
 
   const waitForFrame = () =>
@@ -1176,6 +1295,37 @@ function ProjectWorkbench({
       flushSync(() => setClip(nextClip));
       await waitForFrame();
       return { ...uiState(), clip: nextClip };
+    } else if (method === "compare") {
+      const nextMode: CompareMode = params.mode ?? compareMode;
+      const nextPinned =
+        params.pin !== undefined ? Boolean(params.pin) : baselinePinned;
+      const nextChangedOnly =
+        params.changedOnly !== undefined
+          ? Boolean(params.changedOnly)
+          : changedOnly;
+      if (nextMode !== "off" && !baselineScene) {
+        throw new Error("No previous build to compare yet");
+      }
+      flushSync(() => {
+        if (params.mode !== undefined) setCompareMode(nextMode);
+        if (params.pin !== undefined) setBaselinePinned(nextPinned);
+        if (params.changedOnly !== undefined) {
+          if (nextChangedOnly) setDiffDismissed(false);
+          setChangedOnly(nextChangedOnly);
+        }
+      });
+      await waitForFrame();
+      return {
+        ...uiState(),
+        compare: {
+          available: Boolean(baselineScene),
+          mode: nextMode,
+          pinned: nextPinned,
+          baselineRevision: baselineScene?.revision ?? null,
+          changedOnly: nextChangedOnly,
+        },
+        diff: serializeDiffForState(rawDiff),
+      };
     } else if (method === "show_measurement") {
       if (previewActive)
         throw new Error("Return to the installed pose before measuring");
@@ -1289,6 +1439,10 @@ function ProjectWorkbench({
 
   function tree(node: TreeNode, depth = 0): React.ReactNode {
     const childIds = leaves(node).map((c) => c.id);
+    const hasChangedDescendant = Boolean(
+      sceneDiff && childIds.some((id) => Boolean(sceneDiff.byId[id])),
+    );
+    if (changedOnly && sceneDiff && !hasChangedDescendant) return null;
     if (
       search &&
       !leaves(node).some((c) =>
@@ -1301,7 +1455,11 @@ function ProjectWorkbench({
       return null;
     const allHidden = childIds.every((id) => hidden.has(id));
     const isAssembly = node.kind === "assembly";
-    const isCollapsed = collapsed.has(node.id) && !search;
+    const isCollapsed = collapsed.has(node.id) && !search && !changedOnly;
+    const diffStatus = !isAssembly ? sceneDiff?.byId[node.id] : undefined;
+    const modifiedDetail = !isAssembly
+      ? sceneDiff?.modifiedById[node.id]
+      : undefined;
     const failures =
       mechanicalReport?.findings.filter(
         (f) =>
@@ -1316,6 +1474,7 @@ function ProjectWorkbench({
           className={`tree-row ${selected.includes(node.id) ? "selected" : ""} ${allHidden ? "hidden-object" : ""}`}
           style={{ paddingLeft: 10 + depth * 15 }}
           data-node-id={node.id}
+          data-diff-status={diffStatus}
         >
           {isAssembly ? (
             <button
@@ -1403,6 +1562,23 @@ function ProjectWorkbench({
                 <ChevronDown size={12} aria-hidden="true" />
               </span>
             ))}
+          {isAssembly && hasChangedDescendant && isCollapsed && (
+            <span className="diff-dot" title="Contains changes" />
+          )}
+          {diffStatus && (
+            <span
+              className={`diff-badge ${diffStatus}`}
+              title={
+                diffStatus === "added"
+                  ? "Added"
+                  : modifiedDetail
+                    ? formatComponentDiffTitle(modifiedDetail)
+                    : "Modified"
+              }
+            >
+              {diffStatus === "added" ? "+" : "~"}
+            </span>
+          )}
           {isAssembly && (
             <small className="tree-count">{childIds.length}</small>
           )}
@@ -1705,6 +1881,51 @@ function ProjectWorkbench({
               <kbd>⌕</kbd>
             </div>
           )}
+          {tab !== "guides" &&
+            sceneDiff &&
+            (sceneDiff.totalChanged > 0 ||
+              Object.keys(sceneDiff.connections).length > 0) && (
+              <div className="diff-filter-bar" data-testid="diff-filter-bar">
+                <button
+                  className={`diff-filter-chip${changedOnly ? " active" : ""}`}
+                  aria-pressed={changedOnly}
+                  aria-label="Filter changed items"
+                  data-testid="diff-filter-toggle"
+                  onClick={() => setChangedOnly((v) => !v)}
+                >
+                  Changed <small>{sceneDiff.totalChanged}</small>
+                </button>
+                <span className="diff-counts" title={sceneDiff.summary}>
+                  {sceneDiff.added.length > 0 && (
+                    <span className="diff-count added">
+                      +{sceneDiff.added.length}
+                    </span>
+                  )}
+                  {sceneDiff.modified.length > 0 && (
+                    <span className="diff-count modified">
+                      ~{sceneDiff.modified.length}
+                    </span>
+                  )}
+                  {sceneDiff.removed.length > 0 && (
+                    <span className="diff-count removed">
+                      −{sceneDiff.removed.length}
+                    </span>
+                  )}
+                </span>
+                <button
+                  className="diff-dismiss"
+                  aria-label="Clear diff"
+                  title="Clear diff"
+                  data-testid="diff-dismiss"
+                  onClick={() => {
+                    setChangedOnly(false);
+                    setDiffDismissed(true);
+                  }}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            )}
           <div className="navigation-content">
             {scene && activeGuide && (
               <GuidePanel
@@ -1721,11 +1942,51 @@ function ProjectWorkbench({
               />
             )}
             {scene && tab === "assembly" && tree(scene.tree)}
+            {scene &&
+              tab === "assembly" &&
+              sceneDiff &&
+              sceneDiff.removed.length > 0 && (
+                <section
+                  className="diff-removed-section"
+                  data-testid="diff-removed-list"
+                >
+                  <h3>Removed</h3>
+                  {sceneDiff.removed
+                    .filter(
+                      (c) =>
+                        !search ||
+                        `${c.name} ${c.part ?? ""} ${c.material}`
+                          .toLowerCase()
+                          .includes(search.toLowerCase()),
+                    )
+                    .map((c) => (
+                      <button
+                        key={c.id}
+                        className="tree-row diff-removed-row"
+                        data-node-id={c.id}
+                        data-diff-status="removed"
+                        title="Show ghost overlay"
+                        aria-label={`Removed ${c.name}`}
+                        onClick={() =>
+                          setCompareMode((mode) =>
+                            mode === "off" ? "ghost" : mode,
+                          )
+                        }
+                      >
+                        <Box size={14} />
+                        <span>{title(c.name)}</span>
+                        <span className="diff-badge removed">−</span>
+                      </button>
+                    ))}
+                </section>
+              )}
             {scene && tab === "connections" && (
               <ConnectionsPanel
                 mechanics={mechanics}
                 selected={selectedConnection}
                 search={search}
+                diff={sceneDiff}
+                changedOnly={changedOnly}
                 report={mechanicalReport}
                 onSelect={selectConnection}
                 onValidate={() => void runValidation().catch(() => {})}
@@ -1734,54 +1995,88 @@ function ProjectWorkbench({
             )}
             {scene &&
               tab === "parts" &&
-              groups.map((group) => (
-                <section className="parts-group" key={group}>
-                  <h3>{title(group)}</h3>
-                  {scene.project.parts
-                    .filter(
-                      (p) =>
-                        p.group === group &&
-                        `${p.name} ${p.material}`
-                          .toLowerCase()
-                          .includes(search.toLowerCase()),
-                    )
-                    .map((p) => (
-                      <button
-                        className={`part-row ${part?.name === p.name ? "active" : ""}`}
-                        key={p.name}
-                        onClick={() => {
-                          setPartName(p.name);
-                          setSelectedConnection(null);
-                          resetPreview();
-                          setSelected(
-                            scene.components
-                              .filter((c) => c.part === p.name)
-                              .map((c) => c.id)
-                              .slice(0, 1),
-                          );
-                        }}
-                        onDoubleClick={() => {
-                          const ids = scene.components
-                            .filter(
-                              (c) => c.part === p.name && !hidden.has(c.id),
-                            )
-                            .map((c) => c.id);
-                          if (ids.length) viewportApi.current?.focus(ids);
-                        }}
-                      >
-                        <Box size={15} />
-                        <span>
-                          {title(p.name)}
-                          <small>
-                            {p.material} ·{" "}
-                            {p.production ? "Production" : "Optional"}
-                          </small>
-                        </span>
-                        <em>×{p.quantity}</em>
-                      </button>
-                    ))}
-                </section>
-              ))}
+              groups.map((group) => {
+                const items = scene.project.parts.filter((p) => {
+                  if (
+                    p.group !== group ||
+                    !`${p.name} ${p.material}`
+                      .toLowerCase()
+                      .includes(search.toLowerCase())
+                  )
+                    return false;
+                  if (!changedOnly || !sceneDiff) return true;
+                  return scene.components.some(
+                    (c) => c.part === p.name && Boolean(sceneDiff.byId[c.id]),
+                  );
+                });
+                if (!items.length && changedOnly) return null;
+                return (
+                  <section className="parts-group" key={group}>
+                    <h3>{title(group)}</h3>
+                    {items.map((p) => {
+                      const partStatuses = sceneDiff
+                        ? scene.components
+                            .filter((c) => c.part === p.name)
+                            .map((c) => sceneDiff.byId[c.id])
+                            .filter(Boolean)
+                        : [];
+                      const partDiffStatus = partStatuses.includes("modified")
+                        ? "modified"
+                        : partStatuses.includes("added")
+                          ? "added"
+                          : undefined;
+                      return (
+                        <button
+                          className={`part-row ${part?.name === p.name ? "active" : ""}`}
+                          key={p.name}
+                          data-diff-status={partDiffStatus}
+                          onClick={() => {
+                            setPartName(p.name);
+                            setSelectedConnection(null);
+                            resetPreview();
+                            setSelected(
+                              scene.components
+                                .filter((c) => c.part === p.name)
+                                .map((c) => c.id)
+                                .slice(0, 1),
+                            );
+                          }}
+                          onDoubleClick={() => {
+                            const ids = scene.components
+                              .filter(
+                                (c) => c.part === p.name && !hidden.has(c.id),
+                              )
+                              .map((c) => c.id);
+                            if (ids.length) viewportApi.current?.focus(ids);
+                          }}
+                        >
+                          <Box size={15} />
+                          <span>
+                            {title(p.name)}
+                            <small>
+                              {p.material} ·{" "}
+                              {p.production ? "Production" : "Optional"}
+                            </small>
+                          </span>
+                          {partDiffStatus && (
+                            <span
+                              className={`diff-badge ${partDiffStatus}`}
+                              title={
+                                partDiffStatus === "added"
+                                  ? "Added"
+                                  : "Modified"
+                              }
+                            >
+                              {partDiffStatus === "added" ? "+" : "~"}
+                            </span>
+                          )}
+                          <em>×{p.quantity}</em>
+                        </button>
+                      );
+                    })}
+                  </section>
+                );
+              })}
             {!scene && (
               <div className="navigation-empty">
                 <Boxes size={25} />
@@ -1860,26 +2155,58 @@ function ProjectWorkbench({
               }
             >
               <Viewport
-                sectionView={previewActive ? null : sectionView}
+                sectionView={
+                  previewActive || compareMode === "before" ? null : sectionView
+                }
                 onCloseSection={() => setSectionView(null)}
                 onSectionPick={(id) =>
                   setHighlights({ ids: [id], color: "#f1c789" })
                 }
-                scene={scene}
+                scene={
+                  compareMode === "before" && baselineScene
+                    ? baselineScene
+                    : scene
+                }
+                retainSceneKey={
+                  baselineScene
+                    ? `${baselineScene.source_generation ?? 0}:${baselineScene.geometry_revision ?? baselineScene.revision}`
+                    : undefined
+                }
+                compareAvailable={Boolean(baselineScene && !activeGuide)}
+                compareMode={activeGuide ? "off" : compareMode}
+                baselinePinned={baselinePinned}
+                onCompareModeChange={(mode) => {
+                  if (mode !== "off" && !baselineScene) return;
+                  setCompareMode(mode);
+                }}
+                onToggleBaselinePin={() => setBaselinePinned((v) => !v)}
+                ghostScene={baselineScene}
+                ghostTargets={ghostTargets}
+                diffPulse={diffPulse}
                 theme={theme}
                 hidden={hidden}
                 selected={selected}
-                measurement={previewActive ? null : measurement}
+                measurement={
+                  previewActive || compareMode === "before" ? null : measurement
+                }
                 measuring={measuring}
                 measureError={measureError}
-                measureOpen={!activeGuide && measureOpen}
+                measureOpen={
+                  !activeGuide && compareMode !== "before" && measureOpen
+                }
                 onMeasureToggle={() => setMeasureOpen((open) => !open)}
                 onChangePair={changePair}
-                previewOffsets={offsets}
+                previewOffsets={compareMode === "before" ? new Map() : offsets}
                 previewActive={previewActive}
-                motionPlayer={activeGuide ? null : motionPlayer}
-                motionActive={!activeGuide && motionActive}
-                motionOpen={!activeGuide && motionOpen}
+                motionPlayer={
+                  activeGuide || compareMode === "before" ? null : motionPlayer
+                }
+                motionActive={
+                  !activeGuide && compareMode !== "before" && motionActive
+                }
+                motionOpen={
+                  !activeGuide && compareMode !== "before" && motionOpen
+                }
                 onMotionToggle={() => setMotionOpen((open) => !open)}
                 onMotionStart={resetHardwarePreview}
                 guide={guidePresentation}

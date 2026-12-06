@@ -163,6 +163,7 @@ export interface Component {
   material: string;
   color: string;
   geometry: "native" | "mesh";
+  geometry_hash?: string;
   volume_mm3: number;
   bounds: [number[], number[]];
   size: number[];
@@ -305,6 +306,47 @@ export interface AgentCursorState {
   label: string;
   anchor: Vector;
   active: boolean;
+}
+export type CompareMode = "off" | "before" | "ghost";
+export type DiffStatus = "added" | "modified" | "removed";
+export type ComponentDiffReason =
+  "geometry" | "moved" | "size" | "material" | "part" | "color";
+export interface ComponentDiff {
+  id: string;
+  name: string;
+  reasons: ComponentDiffReason[];
+  volumeDeltaMm3: number;
+  movedMm: number;
+  sizeDeltaMm: Vector;
+  beforeMaterial: string;
+  afterMaterial: string;
+}
+export interface ParameterDiff {
+  name: string;
+  before: unknown;
+  after: unknown;
+  unit: string;
+}
+export interface SceneDiff {
+  baselineRevision: string;
+  currentRevision: string;
+  added: Component[];
+  removed: Component[];
+  modified: ComponentDiff[];
+  byId: Record<string, DiffStatus>;
+  modifiedById: Record<string, ComponentDiff>;
+  connections: Record<string, DiffStatus>;
+  parameters: ParameterDiff[];
+  changedIds: string[];
+  ghostIds: string[];
+  totalChanged: number;
+  summary: string;
+}
+export interface CompareState {
+  available: boolean;
+  mode: CompareMode;
+  pinned: boolean;
+  baselineRevision: string | null;
 }
 export type AppEvent =
   | ({ type: "status"; sessionId?: string } & Status)

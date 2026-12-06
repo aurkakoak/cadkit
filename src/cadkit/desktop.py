@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import redirect_stdout
+import hashlib
 import json
 from math import dist
 import os
@@ -61,6 +62,43 @@ def bounds(model):
         return [lo.tolist(), hi.tolist()]
     b = model.BoundingBox()
     return [[b.xmin, b.ymin, b.zmin], [b.xmax, b.ymax, b.zmax]]
+
+
+def visual_digest(node):
+    """Return a stable, cross-process geometry fingerprint for one component visual."""
+    digest = hashlib.blake2b(digest_size=8)
+
+    def quantize(values, decimals):
+        arr = np.round(np.asarray(values, dtype="<f4"), decimals)
+        return np.where(arr == 0, np.float32(0.0), arr)
+
+    def walk(item):
+        loc = item.get("loc")
+        if loc is not None and len(loc) == 2:
+            pos = quantize(loc[0], 4)
+            quat = np.asarray(loc[1], dtype="<f4")
+            for component in quat:
+                if abs(float(component)) > 1e-6:
+                    if component < 0:
+                        quat = -quat
+                    break
+            quat = quantize(quat, 4)
+            digest.update(b"L")
+            digest.update(pos.tobytes())
+            digest.update(quat.tobytes())
+        geom = item.get("shape")
+        if isinstance(geom, dict):
+            if "vertices" in geom:
+                digest.update(b"V")
+                digest.update(quantize(geom["vertices"], 3).tobytes())
+            if "triangles" in geom:
+                digest.update(b"T")
+                digest.update(np.asarray(geom["triangles"], dtype="<u4").tobytes())
+        for child in item.get("parts", ()):
+            walk(child)
+
+    walk(node)
+    return digest.hexdigest()
 
 
 def encode_scene(shapes):
@@ -165,6 +203,7 @@ class Session:
         self.assembly = assembly
         parts = {part.name: part for part in self.project.parts}
         native = []
+        component_visuals = {}
 
         def visit(node, parent=""):
             path = parent + "/" + quote(node.name, safe="")
@@ -221,6 +260,7 @@ class Session:
                 visual = {}
                 native.append((path, model, node.name, color, visual))
             visual.update(version=3, id=path, name=quote(node.name, safe=""))
+            component_visuals[path] = visual
             info = {
                 "id": path,
                 "name": node.name,
@@ -276,7 +316,12 @@ class Session:
                 bb = bounds(model)
             with measure("volume", path):
                 volume = float(model.manifold.volume() if isinstance(model, Mesh) else model.Volume())
-            self.metadata[path].update(bounds=bb, size=[b - a for a, b in zip(*bb)], volume_mm3=volume)
+            self.metadata[path].update(
+                bounds=bb,
+                size=[b - a for a, b in zip(*bb)],
+                volume_mm3=volume,
+                geometry_hash=visual_digest(component_visuals[path]),
+            )
         all_bounds = [info["bounds"] for info in self.metadata.values()]
         lo = np.min([bb[0] for bb in all_bounds], axis=0)
         hi = np.max([bb[1] for bb in all_bounds], axis=0)
