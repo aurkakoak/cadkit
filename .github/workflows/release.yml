@@ -6,16 +6,6 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
-      bump:
-        description: Version bump (auto = infer from conventional commits since last tag)
-        type: choice
-        options:
-          - auto
-          - patch
-          - minor
-          - major
-          - none
-        default: auto
       publish:
         description: Publish GitHub release and PyPI package after checks pass
         type: boolean
@@ -38,111 +28,59 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      pull-requests: write
+      issues: write
     outputs:
-      sha: ${{ steps.resolve.outputs.sha }}
-      version: ${{ steps.resolve.outputs.version }}
-      tag: ${{ steps.resolve.outputs.tag }}
       should_release: ${{ steps.resolve.outputs.should_release }}
+      sha: ${{ steps.resolve.outputs.sha }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      release_id: ${{ steps.resolve.outputs.release_id }}
     steps:
-      - uses: actions/checkout@v6
+      - name: Release Please
+        id: release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: googleapis/release-please-action@v4
         with:
-          fetch-depth: 0
-      - name: Detect conventional commit version bump
-        id: detect
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          SOURCE_REF: ${{ github.ref }}
-          INPUT_BUMP: ${{ inputs.bump || 'auto' }}
-        run: |
-          set -euo pipefail
-          if [[ "$EVENT_NAME" == "push" && "$SOURCE_REF" == "refs/heads/main" ]]; then
-            BUMP=$(python3 scripts/release_metadata.py --detect-bump)
-            if [[ "$BUMP" == "none" ]]; then
-              echo "bump=none" >> "$GITHUB_OUTPUT"
-              echo "should_release=false" >> "$GITHUB_OUTPUT"
-            else
-              echo "bump=$BUMP" >> "$GITHUB_OUTPUT"
-              echo "should_release=true" >> "$GITHUB_OUTPUT"
-            fi
-          elif [[ "$EVENT_NAME" == "push" && "$SOURCE_REF" == refs/tags/* ]]; then
-            echo "bump=none" >> "$GITHUB_OUTPUT"
-            echo "should_release=true" >> "$GITHUB_OUTPUT"
-          else
-            if [[ "$INPUT_BUMP" == "auto" ]]; then
-              BUMP=$(python3 scripts/release_metadata.py --detect-bump)
-              if [[ "$BUMP" == "none" ]]; then
-                echo "No conventional release commits (feat/fix/perf/revert/!) since last tag; pick bump=patch/minor/major/none explicitly." >&2
-                exit 1
-              fi
-              echo "bump=$BUMP" >> "$GITHUB_OUTPUT"
-            else
-              echo "bump=$INPUT_BUMP" >> "$GITHUB_OUTPUT"
-            fi
-            echo "should_release=true" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: astral-sh/setup-uv@v7
-        if: steps.detect.outputs.bump != 'none'
-        with:
-          version: '0.12.9'
-          enable-cache: true
-      - uses: actions/setup-node@v4
-        if: steps.detect.outputs.bump != 'none'
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - name: Prepare release version and commit
+          config-file: release-please-config.json
+          manifest-file: .github/release-please-manifest.json
+      - name: Resolve release target
         id: resolve
         env:
           EVENT_NAME: ${{ github.event_name }}
           SOURCE_REF: ${{ github.ref }}
           SOURCE_REF_NAME: ${{ github.ref_name }}
-          BUMP: ${{ steps.detect.outputs.bump }}
-          SHOULD_RELEASE: ${{ steps.detect.outputs.should_release }}
-          SHOULD_PUBLISH: ${{ github.event_name != 'workflow_dispatch' || (inputs.publish && !inputs.python_only) }}
+          GITHUB_SHA: ${{ github.sha }}
+          RP_CREATED: ${{ steps.release.outputs.release_created }}
+          RP_TAG: ${{ steps.release.outputs.tag_name }}
+          RP_SHA: ${{ steps.release.outputs.sha }}
+          RP_ID: ${{ steps.release.outputs.id }}
         run: |
           set -euo pipefail
-          if [[ "$BUMP" != "none" ]]; then
-            if [[ "$SOURCE_REF" != "refs/heads/main" ]]; then
-              echo "Version bumps must run on main (got $SOURCE_REF)." >&2
-              exit 1
-            fi
-            VERSION=$(python3 scripts/release_metadata.py --bump "$BUMP")
-            TAG="v$VERSION"
-            if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
-              echo "Tag $TAG already exists." >&2
-              exit 1
-            fi
-            uv lock
-            npm --prefix desktop install --package-lock-only
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add pyproject.toml uv.lock desktop/package.json desktop/package-lock.json
-            git commit -m "chore(release): $TAG"
-            git push origin HEAD:main
-            SHA=$(git rev-parse HEAD)
-          else
-            if [[ "$SOURCE_REF" == refs/tags/* ]]; then
-              VERSION=$(python3 scripts/release_metadata.py --tag "$SOURCE_REF_NAME")
+          if [[ "$EVENT_NAME" == "push" && "$SOURCE_REF" == "refs/heads/main" ]]; then
+            if [[ "$RP_CREATED" == "true" ]]; then
+              echo "should_release=true" >> "$GITHUB_OUTPUT"
+              echo "sha=${RP_SHA:-$GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+              echo "tag=$RP_TAG" >> "$GITHUB_OUTPUT"
+              echo "release_id=$RP_ID" >> "$GITHUB_OUTPUT"
             else
-              VERSION=$(python3 scripts/release_metadata.py)
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+              echo "tag=" >> "$GITHUB_OUTPUT"
+              echo "release_id=" >> "$GITHUB_OUTPUT"
             fi
-            TAG="v$VERSION"
-            if [[ "$EVENT_NAME" == "workflow_dispatch" && "$SHOULD_PUBLISH" == "true" ]]; then
-              if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
-                echo "Tag $TAG already exists. Pick bump=patch/minor/major or run from the tag." >&2
-                exit 1
-              fi
+          else
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            if [[ "$SOURCE_REF" == refs/tags/* ]]; then
+              echo "tag=$SOURCE_REF_NAME" >> "$GITHUB_OUTPUT"
+            else
+              echo "tag=" >> "$GITHUB_OUTPUT"
             fi
-            SHA=$(git rev-parse HEAD)
+            echo "release_id=" >> "$GITHUB_OUTPUT"
           fi
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "should_release=$SHOULD_RELEASE" >> "$GITHUB_OUTPUT"
-          echo "Resolved: should_release=$SHOULD_RELEASE tag=$TAG sha=$SHA"
 
   checks:
+    if: ${{ needs.prepare.outputs.should_release == 'true' }}
     needs: prepare
     uses: ./.github/workflows/ci.yml
     with:
@@ -285,16 +223,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          SOURCE_REF: ${{ github.ref }}
+          TARGET_TAG: ${{ needs.prepare.outputs.tag }}
           TARGET_SHA: ${{ needs.prepare.outputs.sha }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
         run: |
-          if [[ "$SOURCE_REF" == refs/tags/* ]]; then
-            python3 scripts/release_metadata.py --tag "${SOURCE_REF#refs/tags/}"
-            gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes
-          else
-            gh release create "$RELEASE_TAG" --target "$TARGET_SHA" --draft --generate-notes
+          set -euo pipefail
+          if [[ -n "$TARGET_TAG" ]]; then
+            python3 scripts/release_metadata.py --tag "$TARGET_TAG"
           fi
-          gh release upload "$RELEASE_TAG" dist/*
+          if [[ -z "$RELEASE_ID" ]]; then
+            if [[ -n "$TARGET_TAG" ]]; then
+              gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes
+            else
+              gh release create "$RELEASE_TAG" --target "$TARGET_SHA" --draft --generate-notes
+            fi
+          fi
+          gh release upload "$RELEASE_TAG" dist/* --clobber
           gh release edit "$RELEASE_TAG" --draft=false --latest
 
   publish-pypi:

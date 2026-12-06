@@ -42,65 +42,6 @@ def test_all_installer_checksums_cover_actual_content(tmp_path):
         assert digest == hashlib.sha256((tmp_path / name).read_bytes()).hexdigest()
 
 
-def test_bump_and_set_version_updates_both_manifests(tmp_path, monkeypatch):
-    (tmp_path / "desktop").mkdir()
-    (tmp_path / "pyproject.toml").write_text('[project]\nname = "cadkit-py"\nversion = "0.8.1"\n')
-    (tmp_path / "desktop/package.json").write_text('{"name": "@cadkit/desktop", "version": "0.8.1"}\n')
-    monkeypatch.setattr(release, "ROOT", tmp_path)
-    assert release.bump_version("0.8.1", "patch") == "0.8.2"
-    assert release.bump_version("0.8.1", "minor") == "0.9.0"
-    assert release.bump_version("0.8.1", "major") == "1.0.0"
-    assert release.set_version("0.9.0") == "0.9.0"
-    assert release.version() == "0.9.0"
-
-
-def test_detect_bump_from_conventional_commits():
-    assert release.detect_bump(["chore: tidy workflows", "docs: update readme"]) is None
-    assert release.detect_bump(["chore(release): v0.8.2", "ci: shard tests"]) is None
-    assert release.detect_bump(["Plain non-conventional commit"]) is None
-    assert release.detect_bump(["fix: resolve pan offset"]) == "patch"
-    assert release.detect_bump(["perf(viewer): cache meshes"]) == "patch"
-    assert release.detect_bump(["revert: restore old shortcut"]) == "patch"
-    assert release.detect_bump(["fix: minor bug", "feat(ui): add context panel"]) == "minor"
-    assert release.detect_bump(["feat!: drop legacy api"]) == "major"
-    assert release.detect_bump(["feat: ok", "fix(core): change\n\nBREAKING CHANGE: removed foo"]) == "major"
-
-
-def test_detect_git_bump_scans_commits_since_latest_tag(tmp_path):
-    git = lambda *args: subprocess.run(
-        ["git", *args],
-        cwd=tmp_path,
-        check=True,
-        capture_output=True,
-        text=True,
-        env={
-            **os.environ,
-            "GIT_AUTHOR_NAME": "Test",
-            "GIT_AUTHOR_EMAIL": "test@example.com",
-            "GIT_COMMITTER_NAME": "Test",
-            "GIT_COMMITTER_EMAIL": "test@example.com",
-        },
-    )
-    git("init")
-    (tmp_path / "a.txt").write_text("1")
-    git("add", "a.txt")
-    git("commit", "-m", "feat: initial")
-    git("tag", "v0.1.0")
-    assert release.detect_git_bump(tmp_path) is None
-    (tmp_path / "a.txt").write_text("2")
-    git("add", "a.txt")
-    git("commit", "-m", "docs: add guide")
-    assert release.detect_git_bump(tmp_path) is None
-    (tmp_path / "a.txt").write_text("3")
-    git("add", "a.txt")
-    git("commit", "-m", "fix(desktop): prevent camera clip")
-    assert release.detect_git_bump(tmp_path) == "patch"
-    (tmp_path / "a.txt").write_text("4")
-    git("add", "a.txt")
-    git("commit", "-m", "feat: add measure hud")
-    assert release.detect_git_bump(tmp_path) == "minor"
-
-
 def test_release_tag_must_match_packages():
     result = subprocess.run([sys.executable, str(ROOT / "scripts/release_metadata.py"),
                              "--tag", "v999.0.0"], capture_output=True, text=True)

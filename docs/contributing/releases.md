@@ -96,38 +96,26 @@ npm run smoke:package -- release/mac-arm64/CadKit.app/Contents/MacOS/CadKit
 
 ## Publish a version
 
-Releases run automatically from Conventional Commit prefixes pushed to `main`—no
-local version bumps, lockfile edits, or manual tagging required:
+Releases are managed by [Release Please](https://github.com/googleapis/release-please-action)
+(`release-please-config.json` and `.github/release-please-manifest.json`):
 
-| Commit prefix on `main` | Version bump |
-| --- | --- |
-| `fix:`, `perf:`, `revert:` (optional `(scope)`) | `patch` (`0.8.1 → 0.8.2`) |
-| `feat:` (optional `(scope)`) | `minor` (`0.8.1 → 0.9.0`) |
-| `<type>!:` or `BREAKING CHANGE:` footer | `major` (`0.8.1 → 1.0.0`) |
-| `chore:`, `docs:`, `ci:`, `test:`, `refactor:`, other | CI only (no release) |
+1. Push commits to `main` using Conventional Commit prefixes (`fix:` → patch,
+   `feat:` → minor, `feat!:` / `BREAKING CHANGE:` → major).
+2. `release.yml` runs Release Please on `main` and opens or updates a Release PR
+   that bumps `pyproject.toml`, `uv.lock`, `desktop/package.json`,
+   `desktop/package-lock.json`, and `CHANGELOG.md`.
+3. Merge the Release PR. Release Please creates the `vX.Y.Z` tag and draft
+   GitHub Release, then the same `release.yml` run executes `checks`, `package`
+   (macOS Apple Silicon, Linux x64, Linux arm64), and `python-and-skill` in
+   parallel.
+4. Once all checks and package smoke tests pass, `publish` attaches all assets
+   and `SHA256SUMS` and publishes the release, and `publish-pypi` uploads the
+   wheel and source archive to PyPI via Trusted Publishing.
 
-On every push to `main`:
-
-1. `prepare` scans commits since the latest `vX.Y.Z` tag and picks the highest
-   bump (`major > minor > patch`).
-2. If a release is warranted, `prepare` bumps `pyproject.toml` and
-   `desktop/package.json`, refreshes `uv.lock` and `desktop/package-lock.json`,
-   and commits `chore(release): vX.Y.Z` to `main`.
-3. `checks` (3-way sharded desktop UI tests, Python tests, wheel/sdist checks,
-   docs), `package` (macOS Apple Silicon, Linux x64, Linux arm64), and
-   `python-and-skill` run **in parallel** on that exact commit.
-4. Once every check and package smoke test passes, `publish` creates the
-   `vX.Y.Z` tag and GitHub Release with all assets and `SHA256SUMS`, and
-   `publish-pypi` uploads the wheel and source archive to PyPI via Trusted
-   Publishing.
-
-If no releasable commits exist since the latest tag, `release.yml` runs only
-`checks` and skips packaging and publishing.
-
-Manual overrides are also available via **Actions → Release → Run workflow**
-(or `gh workflow run release.yml -f bump=patch`), supporting `auto`, `patch`,
-`minor`, `major`, `none`, dry-run (`publish=false`), and `python_only=true`.
-Do not move a published version tag to new code; release a new patch version.
+Manual runs are also available via **Actions → Release → Run workflow**
+(`publish=false` for dry runs, `python_only=true` for PyPI/skill only), or by
+pushing a `vX.Y.Z` tag directly. Do not move a published version tag to new
+code; release a new patch version.
 
 If PyPI publishing fails, the GitHub release remains published. Fix the publisher
 configuration and rerun only the failed job. `uv publish` skips identical files
