@@ -2701,15 +2701,104 @@ dd {
   right: 0;
   z-index: 15;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 34px;
-  padding: 4px 12px;
-  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  flex-direction: column;
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--ai-border);
   box-shadow: inset 2px 0 0 var(--ai);
   font-size: 12px;
+}
+.agent-presence-bar.prompted {
+  border-bottom-color: var(--ai);
+  background: color-mix(in srgb, var(--panel) 90%, var(--ai-bg));
+}
+.agent-presence-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px 12px;
+}
+.agent-step-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--ai-bg);
+  border: 1px solid var(--ai-border);
+  color: var(--ai);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.agent-feedback-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel-raised);
+}
+.agent-feedback-group.header {
+  height: 28px;
+}
+.agent-presence-bar.prompted .agent-feedback-group {
+  border-color: var(--ai-border);
+}
+.feedback-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 4px;
+  color: var(--muted);
+}
+.feedback-btn.up:hover,
+.feedback-btn.up.voted {
+  color: var(--diff-added);
+  background: var(--diff-added-bg);
+}
+.feedback-btn.down:hover,
+.feedback-btn.down.voted {
+  color: var(--diff-removed);
+  background: var(--diff-removed-bg);
+}
+.feedback-note-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px 7px;
+  border-top: 1px solid var(--line);
+}
+.feedback-note-bar input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11px;
+}
+.feedback-note-bar input:focus {
+  outline: none;
+  border-color: var(--ai);
+}
+.feedback-note-send {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--ai-border);
+  border-radius: 5px;
+  background: var(--ai-bg);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 500;
+}
+.feedback-note-dismiss {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--muted);
 }
 .canvas-panel:has(.agent-presence-bar) .viewport-heading,
 .canvas-panel:has(.agent-presence-bar) .build-toast,

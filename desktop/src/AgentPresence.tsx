@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Activity, Bot, X } from "lucide-react";
-import type { AgentActivityEntry } from "./types";
+import { Activity, Bot, ThumbsDown, ThumbsUp, X } from "lucide-react";
+import type {
+  AgentActivityEntry,
+  AgentFocusState,
+  FeedbackPromptState,
+} from "./types";
 
 export interface AgentPresenceState {
   id: number;
@@ -15,53 +19,163 @@ const formatTime = (time: number) =>
 
 export function AgentPresenceBar({
   presence,
+  focus,
+  feedbackPrompt,
   follow,
   hidden,
+  recentVote,
+  pendingNoteId,
   onFollow,
   onTakeOver,
+  onVote,
+  onSubmitNote,
+  onDismissNote,
 }: {
   presence: AgentPresenceState | null;
+  focus: AgentFocusState | null;
+  feedbackPrompt: FeedbackPromptState | null;
   follow: boolean;
   hidden: boolean;
+  recentVote: "up" | "down" | null;
+  pendingNoteId: number | null;
   onFollow: (enabled: boolean) => void;
   onTakeOver: () => void;
+  onVote: (vote: "up" | "down") => void;
+  onSubmitNote: (id: number, note: string) => void;
+  onDismissNote: () => void;
 }) {
-  if (!presence || hidden) return null;
+  const [noteText, setNoteText] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (pendingNoteId !== null) {
+      setNoteText("");
+      inputRef.current?.focus();
+    }
+  }, [pendingNoteId]);
+
+  const showBar = Boolean(feedbackPrompt || presence || focus);
+  if (hidden || (!showBar && pendingNoteId === null)) return null;
+
+  const isPrompt = Boolean(feedbackPrompt);
+  const author =
+    feedbackPrompt?.author ?? presence?.author ?? focus?.author ?? "agent";
+  const label =
+    feedbackPrompt?.prompt ?? presence?.label ?? focus?.status ?? "";
+  const detail = feedbackPrompt ? "" : (presence?.detail ?? "");
+  const isActive = Boolean(
+    feedbackPrompt || presence?.active || (!presence && focus),
+  );
+  const stepText =
+    !feedbackPrompt && !presence && focus?.step != null && focus?.total != null
+      ? `${focus.step}/${focus.total}`
+      : null;
+
   return (
     <div
-      className={`agent-presence-bar${presence.active ? " active" : ""}`}
+      className={`agent-presence-bar${isActive ? " active" : ""}${isPrompt ? " prompted" : ""}`}
       role="status"
       aria-live="polite"
       data-testid="agent-presence"
     >
-      <span className="agent-presence-icon" aria-hidden="true">
-        <Bot size={14} />
-      </span>
-      <span className="agent-presence-who">{presence.author}</span>
-      <span className="agent-presence-sep">·</span>
-      <span className="agent-presence-act">{presence.label}</span>
-      {presence.detail && (
-        <span className="agent-presence-detail">{presence.detail}</span>
+      {showBar && (
+        <div className="agent-presence-row">
+          <span className="agent-presence-icon" aria-hidden="true">
+            <Bot size={14} />
+          </span>
+          <span className="agent-presence-who">{author}</span>
+          <span className="agent-presence-sep">·</span>
+          <span className="agent-presence-act">{label}</span>
+          {stepText && (
+            <span className="agent-step-pill" data-testid="agent-focus-step">
+              {stepText}
+            </span>
+          )}
+          {detail && <span className="agent-presence-detail">{detail}</span>}
+          <span className="agent-presence-spacer" />
+          <div
+            className="agent-feedback-group"
+            role="group"
+            aria-label="Feedback"
+          >
+            <button
+              type="button"
+              className={`feedback-btn up${recentVote === "up" ? " voted" : ""}`}
+              aria-label="Approve"
+              title="Approve"
+              data-testid="feedback-up"
+              onClick={() => onVote("up")}
+            >
+              <ThumbsUp size={13} />
+            </button>
+            <button
+              type="button"
+              className={`feedback-btn down${recentVote === "down" ? " voted" : ""}`}
+              aria-label="Reject"
+              title="Reject"
+              data-testid="feedback-down"
+              onClick={() => onVote("down")}
+            >
+              <ThumbsDown size={13} />
+            </button>
+          </div>
+          <button
+            type="button"
+            className={`agent-follow-pill${follow ? " on" : ""}`}
+            aria-pressed={follow}
+            title="Follow agent camera"
+            onClick={() => onFollow(!follow)}
+          >
+            <span className="agent-dot" />
+            Follow
+          </button>
+          <button
+            type="button"
+            className="agent-takeover-button"
+            title="Pause agent control for 10s (Esc)"
+            onClick={onTakeOver}
+          >
+            Take over <kbd>Esc</kbd>
+          </button>
+        </div>
       )}
-      <span className="agent-presence-spacer" />
-      <button
-        type="button"
-        className={`agent-follow-pill${follow ? " on" : ""}`}
-        aria-pressed={follow}
-        title="Follow agent camera"
-        onClick={() => onFollow(!follow)}
-      >
-        <span className="agent-dot" />
-        Follow
-      </button>
-      <button
-        type="button"
-        className="agent-takeover-button"
-        title="Pause agent control for 10s (Esc)"
-        onClick={onTakeOver}
-      >
-        Take over <kbd>Esc</kbd>
-      </button>
+      {pendingNoteId !== null && (
+        <form
+          className="feedback-note-bar"
+          data-testid="feedback-note-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSubmitNote(pendingNoteId, noteText);
+          }}
+        >
+          <input
+            ref={inputRef}
+            type="text"
+            aria-label="Feedback note"
+            placeholder="Note…"
+            maxLength={500}
+            value={noteText}
+            onChange={(event) => setNoteText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.stopPropagation();
+                onDismissNote();
+              }
+            }}
+          />
+          <button type="submit" className="feedback-note-send">
+            Send
+          </button>
+          <button
+            type="button"
+            className="feedback-note-dismiss"
+            aria-label="Dismiss note"
+            onClick={onDismissNote}
+          >
+            <X size={13} />
+          </button>
+        </form>
+      )}
     </div>
   );
 }
@@ -72,8 +186,10 @@ export function AgentHeaderControls({
   blockedUntil,
   entries,
   open,
+  recentVote,
   onOpenChange,
   onFollow,
+  onVote,
   onSelectEntry,
   onClearHistory,
 }: {
@@ -82,8 +198,10 @@ export function AgentHeaderControls({
   blockedUntil: number;
   entries: AgentActivityEntry[];
   open: boolean;
+  recentVote: "up" | "down" | null;
   onOpenChange: (open: boolean) => void;
   onFollow: (enabled: boolean) => void;
+  onVote: (vote: "up" | "down") => void;
   onSelectEntry: (entry: AgentActivityEntry) => void;
   onClearHistory: () => void;
 }) {
@@ -118,6 +236,32 @@ export function AgentHeaderControls({
 
   return (
     <div className="agent-header-controls" ref={wrapRef}>
+      <div
+        className="agent-feedback-group header"
+        role="group"
+        aria-label="Feedback"
+      >
+        <button
+          type="button"
+          className={`feedback-btn up${recentVote === "up" ? " voted" : ""}`}
+          aria-label="Approve"
+          title="Approve"
+          data-testid="header-feedback-up"
+          onClick={() => onVote("up")}
+        >
+          <ThumbsUp size={13} />
+        </button>
+        <button
+          type="button"
+          className={`feedback-btn down${recentVote === "down" ? " voted" : ""}`}
+          aria-label="Reject"
+          title="Reject"
+          data-testid="header-feedback-down"
+          onClick={() => onVote("down")}
+        >
+          <ThumbsDown size={13} />
+        </button>
+      </div>
       <button
         type="button"
         className={`agent-follow-pill${follow ? " on" : ""}${blocked ? " paused" : ""}`}

@@ -56,6 +56,7 @@ export interface Annotation {
   offset?: [number, number];
   from?: Vector;
   color: string;
+  author?: string;
 }
 export interface CameraPose {
   position: Vector;
@@ -348,6 +349,35 @@ export interface CompareState {
   pinned: boolean;
   baselineRevision: string | null;
 }
+export interface AgentFocusState {
+  author: string;
+  status: string;
+  targetIds: string[];
+  point: Vector | null;
+  step: number | null;
+  total: number | null;
+  updatedAt: number;
+}
+export interface FeedbackPromptState {
+  id: number;
+  author: string;
+  prompt: string;
+  targetIds: string[];
+  point: Vector | null;
+  createdAt: number;
+}
+export interface UserFeedbackEntry {
+  id: number;
+  vote: "up" | "down";
+  note: string;
+  targetIds: string[];
+  connection: { kind: string; id: string } | null;
+  revision: string | null;
+  promptId: number | null;
+  promptText: string | null;
+  focusStatus: string | null;
+  time: number;
+}
 export type AppEvent =
   | ({ type: "status"; sessionId?: string } & Status)
   | { type: "scene"; scene: Snapshot; sessionId?: string }
@@ -357,7 +387,22 @@ export type AppEvent =
   | { type: "open-project"; choice?: ProjectChoice }
   | { type: "agent-seen"; author: string; time: number; sessionId?: string }
   | ({ type: "agent-control"; sessionId?: string } & AgentControlState)
-  | ({ type: "agent-activity"; sessionId?: string } & AgentActivityEntry);
+  | ({ type: "agent-activity"; sessionId?: string } & AgentActivityEntry)
+  | {
+      type: "agent-focus";
+      focus: AgentFocusState | null;
+      sessionId?: string;
+    }
+  | {
+      type: "feedback-prompt";
+      prompt: FeedbackPromptState | null;
+      sessionId?: string;
+    }
+  | {
+      type: "user-feedback";
+      entry: UserFeedbackEntry;
+      sessionId?: string;
+    };
 declare global {
   interface Window {
     cadkit: {
@@ -422,6 +467,18 @@ declare global {
       copyMcpConfig(): Promise<{ copied: boolean }>;
       setAgentFollow(enabled: boolean): Promise<AgentControlState>;
       takeOverAgent(): Promise<AgentControlState>;
+      sendUserFeedback(payload: {
+        vote: "up" | "down";
+        note?: string;
+        targetIds?: string[];
+        connection?: { kind: string; id: string } | null;
+        revision?: string;
+      }): Promise<UserFeedbackEntry>;
+      updateUserFeedbackNote(
+        id: number,
+        note: string,
+      ): Promise<UserFeedbackEntry | null>;
+      recordUserAction(action: Record<string, unknown>): Promise<void>;
       onControl(
         callback: (request: {
           method: string;

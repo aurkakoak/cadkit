@@ -141,6 +141,32 @@ function dispatch(session, method, params, meta = {}) {
   return result;
 }
 
+function recordUserAction(session, action) {
+  if (!session || session.closed || !action || typeof action !== "object")
+    return;
+  const type = String(action.type ?? "")
+    .trim()
+    .slice(0, 40);
+  if (!type) return;
+  const entry = { ...action, type, time: Date.now() };
+  session.userActions.push(entry);
+  if (session.userActions.length > 30) {
+    session.userActions.splice(0, session.userActions.length - 30);
+  }
+}
+
+function resolveFeedbackWaiter(session, value) {
+  const waiter = session?.feedbackWaiter;
+  if (!waiter) return;
+  session.feedbackWaiter = null;
+  clearTimeout(waiter.timer);
+  waiter.resolve(value);
+}
+
+function unreadFeedback(session) {
+  return session.userFeedback.filter((item) => item.id > session.feedbackAckId);
+}
+
 async function executeTool(session, method, raw, meta = {}) {
   assertSession(session);
   const { snapshot, current, status, mechanicalReport, slicer } = session;
@@ -193,7 +219,7 @@ async function executeTool(session, method, raw, meta = {}) {
     });
   }
   try {
-    const result = await runTool(session, method, params);
+    const result = await runTool(session, method, params, author);
     if (!quiet) {
       const nextSnapshot = session.snapshot ?? snapshot;
       target = resolveActivityTarget(nextSnapshot, method, params, result);
@@ -230,7 +256,7 @@ async function executeTool(session, method, raw, meta = {}) {
   }
 }
 
-async function runTool(session, method, params) {
+async function runTool(session, method, params, author = "agent") {
   assertSession(session);
   const { snapshot, current, status, mechanicalReport, slicer } = session;
   const { projectDir, reference } = session.target;
@@ -240,6 +266,107 @@ async function runTool(session, method, params) {
       revision: next.revision,
       selection: next.project.variant_selection,
       cached: next.cached,
+    };
+  }
+  if (method === "set_focus") {
+    if (params.active === false) {
+      session.agentFocus = null;
+      publish(session, { type: "agent-focus", focus: null });
+      return { active: false, focus: null };
+    }
+    const target = resolveActivityTarget(snapshot, "set_focus", params);
+    const nextFocus = {
+      author,
+      status: params.status,
+      targetIds: target.targetIds,
+      point: target.point,
+      step: params.step ?? null,
+      total: params.total ?? null,
+      updatedAt: Date.now(),
+    };
+    session.agentFocus = nextFocus;
+    publish(session, { type: "agent-focus", focus: nextFocus });
+    let focusApplied = false;
+    if (params.focus && target.targetIds.length && session.agentFollow) {
+      await control(session, "focus_ids", { ids: target.targetIds });
+      focusApplied = true;
+    }
+    return {
+      active: true,
+      focus: nextFocus,
+      focusApplied,
+      followDisabled: Boolean(params.focus && !session.agentFollow),
+    };
+  }
+  if (method === "feedback") {
+    if (params.ack !== undefined) {
+      session.feedbackAckId = Math.max(session.feedbackAckId, params.ack);
+    }
+    if (params.clearPrompt) {
+      session.feedbackPrompt = null;
+      resolveFeedbackWaiter(session, null);
+      publish(session, { type: "feedback-prompt", prompt: null });
+    }
+    if (params.prompt) {
+      const target = resolveActivityTarget(snapshot, "feedback", params);
+      const nextPrompt = {
+        id: ++session.feedbackSeq,
+        author,
+        prompt: params.prompt,
+        targetIds: target.targetIds,
+        point: target.point,
+        createdAt: Date.now(),
+      };
+      resolveFeedbackWaiter(session, null);
+      session.feedbackPrompt = nextPrompt;
+      publish(session, { type: "feedback-prompt", prompt: nextPrompt });
+      if (params.waitSeconds > 0) {
+        const response = await new Promise((resolve) => {
+          const timer = setTimeout(
+            () => {
+              if (session.feedbackWaiter?.promptId === nextPrompt.id) {
+                session.feedbackWaiter = null;
+              }
+              resolve(null);
+            },
+            Math.round(params.waitSeconds * 1000),
+          );
+          session.feedbackWaiter = {
+            promptId: nextPrompt.id,
+            resolve,
+            timer,
+          };
+        });
+        assertSession(session);
+        if (response) {
+          session.feedbackAckId = Math.max(session.feedbackAckId, response.id);
+          return {
+            responded: true,
+            response,
+            unread: unreadFeedback(session),
+            recentActions: session.userActions.slice(-20),
+          };
+        }
+        return {
+          responded: false,
+          timedOut: true,
+          prompt: session.feedbackPrompt,
+          unread: unreadFeedback(session),
+          recentActions: session.userActions.slice(-20),
+        };
+      }
+      return {
+        prompted: true,
+        prompt: nextPrompt,
+        unread: unreadFeedback(session),
+        recentActions: session.userActions.slice(-20),
+      };
+    }
+    return {
+      unread: unreadFeedback(session),
+      recent: session.userFeedback.slice(-10),
+      prompt: session.feedbackPrompt,
+      recentActions: session.userActions.slice(-20),
     };
   }
   if (method === "get_state") {
@@ -264,6 +391,16 @@ async function runTool(session, method, params) {
           session.agentBlockedUntil > Date.now()
             ? session.agentBlockedUntil
             : 0,
+        focus: session.agentFocus,
+        feedbackPrompt: session.feedbackPrompt,
+      },
+      user: {
+        unreadFeedback: unreadFeedback(session),
+        recentFeedback: session.userFeedback.slice(-10),
+        recentActions: session.userActions.slice(-20),
+        userAnnotations: (ui.annotations ?? []).filter(
+          (a) => a.author === "user",
+        ),
       },
     };
   }
@@ -389,8 +526,15 @@ async function runTool(session, method, params) {
     return { ...ui, cameraApplied: false, followDisabled: true };
   }
   if (method === "present_review" && !session.agentFollow && params.focus) {
-    const ui = await control(session, method, { ...params, focus: false });
+    const ui = await control(session, method, {
+      ...params,
+      focus: false,
+      author,
+    });
     return { ...ui, focusApplied: false, followDisabled: true };
+  }
+  if (method === "present_review" || method === "annotate") {
+    return control(session, method, { ...params, author });
   }
   if (method === "select_connection" && !session.agentFollow && params.focus) {
     const ui = await control(session, method, { ...params, focus: false });
@@ -763,6 +907,7 @@ async function stopSession(session = active) {
   session.closed = true;
   session.queued = false;
   clearTimeout(session.debounce);
+  resolveFeedbackWaiter(session, null);
   rejectControls("Project session changed", session);
   session.cache?.close();
   session.slicer?.close();
@@ -855,6 +1000,13 @@ async function activate(value) {
     agentFollow: true,
     agentBlockedUntil: 0,
     agentSeq: 0,
+    agentFocus: null,
+    feedbackPrompt: null,
+    feedbackSeq: 0,
+    feedbackAckId: 0,
+    userFeedback: [],
+    userActions: [],
+    feedbackWaiter: null,
     watcher: undefined,
     bridge: undefined,
     slicer: undefined,
@@ -1034,12 +1186,86 @@ handle("cadkit:agent-take-over", () => {
   const session = requireSession();
   session.agentFollow = false;
   session.agentBlockedUntil = Date.now() + AGENT_TAKE_OVER_MS;
+  session.agentFocus = null;
+  session.feedbackPrompt = null;
+  resolveFeedbackWaiter(session, null);
+  recordUserAction(session, { type: "take_over" });
   const state = {
     follow: session.agentFollow,
     blockedUntil: session.agentBlockedUntil,
   };
+  publish(session, { type: "agent-focus", focus: null });
+  publish(session, { type: "feedback-prompt", prompt: null });
   publish(session, { type: "agent-control", ...state });
   return state;
+});
+handle("cadkit:user-feedback", (payload) => {
+  const session = requireSession();
+  if (!payload || typeof payload !== "object")
+    throw new Error("Invalid feedback payload");
+  const vote =
+    payload.vote === "up" || payload.vote === "down" ? payload.vote : null;
+  if (!vote) throw new Error("Feedback vote must be 'up' or 'down'");
+  const note =
+    typeof payload.note === "string" ? payload.note.trim().slice(0, 500) : "";
+  const targetIds = Array.isArray(payload.targetIds)
+    ? payload.targetIds.filter((id) => typeof id === "string").slice(0, 50)
+    : [];
+  const prompt = session.feedbackPrompt;
+  const entry = {
+    id: ++session.feedbackSeq,
+    vote,
+    note,
+    targetIds: targetIds.length
+      ? targetIds
+      : (prompt?.targetIds ?? session.agentFocus?.targetIds ?? []),
+    connection:
+      payload.connection && typeof payload.connection === "object"
+        ? {
+            kind: String(payload.connection.kind ?? ""),
+            id: String(payload.connection.id ?? ""),
+          }
+        : null,
+    revision:
+      typeof payload.revision === "string"
+        ? payload.revision
+        : (session.snapshot?.revision ?? null),
+    promptId: prompt?.id ?? null,
+    promptText: prompt?.prompt ?? null,
+    focusStatus: session.agentFocus?.status ?? null,
+    time: Date.now(),
+  };
+  session.userFeedback.push(entry);
+  if (session.userFeedback.length > 50) {
+    session.userFeedback.splice(0, session.userFeedback.length - 50);
+  }
+  recordUserAction(session, {
+    type: "feedback",
+    vote,
+    note,
+    targetIds: entry.targetIds,
+  });
+  if (prompt) {
+    session.feedbackPrompt = null;
+    publish(session, { type: "feedback-prompt", prompt: null });
+  }
+  resolveFeedbackWaiter(session, entry);
+  publish(session, { type: "user-feedback", entry });
+  return entry;
+});
+handle("cadkit:user-feedback-note", ({ id, note } = {}) => {
+  const session = requireSession();
+  const item = session.userFeedback.find((entry) => entry.id === id);
+  if (!item) return null;
+  const clean = typeof note === "string" ? note.trim().slice(0, 500) : "";
+  item.note = clean;
+  publish(session, { type: "user-feedback", entry: item });
+  return item;
+});
+handle("cadkit:user-action", (action) => {
+  const session = active;
+  if (!session || session.closed) return;
+  recordUserAction(session, action);
 });
 handle("cadkit:create-project", async (template) => {
   if (!["starter", "bracket"].includes(template))

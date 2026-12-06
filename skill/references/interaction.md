@@ -24,8 +24,11 @@ keep the user's other annotations.
 | Need | Tool and behaviour |
 | --- | --- |
 | Present findings together | `present_review` upserts target-attached notes, highlights participants and preserves selection and unrelated notes. Default focus reveals and frames participants; `focus:false` preserves camera and visibility. |
-| Inspect a hidden interface or hole alignment | `section_view` shows native 2D sections or wireframe projections with shared notes. Read [2D geometry](desktop.md#2d-geometry) for plane conventions and limits. |
+| Inspect a hidden interface or hole alignment | `clip` opens a live stencil-capped 3D cutaway or slice without modifying geometry; `section_view` shows native 2D sections or wireframe projections with shared notes. Read [2D geometry](desktop.md#2d-geometry) for plane conventions and limits. |
+| Compare against the previous build | `compare` toggles instant zero-rebuild `before`, `ghost` (translucent CAD-edge overlay of previous modified/removed parts), or `off`, pins a baseline, or filters `changedOnly`. |
 | Point out an object | `highlight` preserves selection; use `select` when changing selection serves the task. |
+| Pin work-in-progress intent | `set_focus` anchors the 3D cursor and status strip (with optional `step`/`total` counts) while editing Python outside MCP; clear with `active:false` when done. |
+| Check or invite mid-run feedback | `feedback` reads user thumbs-up/down votes and recent viewport actions, acknowledges handled IDs, or posts a concise thumbs-up/down check-in `prompt` (with optional `waitSeconds`). |
 | Show a clearance | `measure` between two installed Component IDs returns whole-object minimum distance. `show:true` selects them and displays a dimension; `show:false` preserves selection. Zero can mean contact or overlap; use geometry checks for interference. Label mesh approximations. |
 | Attach one finding or draw an arrow | `annotate`; see [note placement](desktop.md#note-placement) for coordinates and lifetime. |
 | Inspect the view | `screenshot`; view the returned image or saved PNG before drawing visual conclusions. |
@@ -38,6 +41,31 @@ Zoom is an absolute scale. Leave a useful, legible view when presenting findings
 For attachment or hardware questions, use [mechanics](mechanics.md). For
 fabrication drawings or unsupported analysis, another tool may fit better than
 the native review view. Do not infer exact dimensions from pixels.
+
+## Show before edit
+
+Keep the viewport legible throughout a multi-step Python edit instead of leaving
+the user watching silent rebuilds:
+
+1. **Orient first (before editing Python):** call `select_connection` or
+   `highlight` (and `clip` when inspecting an internal feature) on the target
+   area, then call `set_focus` with a concise status, target `ids`, and
+   `step`/`total` counters so the user sees what is about to change before code
+   edits begin. Pass a short `reason` (<= 80 chars) on MCP calls so the live 3D
+   cursor explains each step.
+2. **Edit and watch for mid-run steering:** between edits, check
+   `get_state.user` (`unreadFeedback`, `recentActions`, and `userAnnotations`)
+   or call `feedback()`. React immediately to any thumbs-down vote, user note,
+   or section cut, then acknowledge handled feedback with `feedback({ ack })`.
+3. **Show the delta after rebuild:** confirm the new `revision`, inspect
+   `get_state.diff`, cut a `clip` plane or toggle `compare({ mode: "ghost" })`
+   so subtle changes (such as fastener or wall shifts) are immediately visible,
+   and run `measure` and `mechanical_report`.
+4. **Invite quick visual sign-off:** for fast mid-run checks ("M4 flange spacing
+   look ok?"), use `feedback({ prompt, ids })` to encourage a one-click
+   thumbs-up/down in CadKit rather than long back-and-forth text. Reserve complex
+   trade-off questions for the agent chat harness. Clear `set_focus({ active: false })`
+   when finished.
 
 ## Verify an edit
 

@@ -52,3 +52,24 @@ Notes support Markdown, up to 8,000 characters. Raw HTML is omitted and images
 become alt text. Keep the finding in the first few lines: cards initially show
 a four-line preview. An ID replaces the existing note with that ID; remove only
 your own notes unless asked to clear others.
+
+## 3D cutaway, compare, and live collaboration
+
+- `clip`: live stencil-capped 3D clipping in world millimetres without changing
+  model geometry (`mode: "cutaway"` removes one 90-degree corner quadrant;
+  `mode: "slice"` cuts half-spaces; `caps: true` renders solid cut faces).
+- `compare`: switches instant zero-rebuild `before`, `ghost` (translucent
+  previous geometry and CAD edges for modified/removed parts), or `off`, pins
+  the current baseline (`pin: true`), or filters the navigator (`changedOnly`).
+  Every rebuild populates `get_state.diff` automatically.
+- `set_focus`: pins the live status strip and 3D cursor on target `ids` with
+  optional `step`/`total` progress while editing Python source. Clear with
+  `{"active": false}` when finished.
+- `feedback`: reads `unread` user thumbs-up/down votes and `recentActions`,
+  acknowledges handled votes (`ack`), or shows a quick thumbs-up/down check-in
+  `prompt` (optionally waiting up to `waitSeconds` seconds). User-authored 3D
+  notes also appear in `get_state.user.userAnnotations`.
+- Respect **Follow** and **Take over (`Esc`)**: when the user disables Follow,
+  camera moves return `cameraApplied: false`; during a 10 s Take over pause,
+  read-only tools (`get_state`, `inspect`, `feedback` reads) stay available
+  while view-mutating calls wait for the user.
