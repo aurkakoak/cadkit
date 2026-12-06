@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/aurkakoak/cadkit/compare/v0.9.0...v0.10.0) (2026-12-06)
+
+
+### Features
+
+* add persistent agent focus, mid-run thumbs feedback, and show-before-edit skill cadence ([#4](https://github.com/aurkakoak/cadkit/issues/4)) ([c433ac2](https://github.com/aurkakoak/cadkit/commit/c433ac2417ea92323a621f4f8bf5c514948995da))
+
 ## [0.9.0](https://github.com/aurkakoak/cadkit/compare/v0.8.1...v0.9.0) (2026-12-06)
 
 
