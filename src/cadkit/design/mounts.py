@@ -3,7 +3,7 @@
 Role frames share a mating datum: +Z points from the receiving part toward the
 clamped part. Each role remains explicitly owned by its part definition.
 """
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import ClassVar
 import math
 import cadquery as cq
@@ -11,7 +11,7 @@ from ..fasteners import FastenerSpec, FastenerSite, HardwareItem
 from ..mechanics import Fastening
 from ..fits import Countersink
 from .frames import Frame, positive
-from .manufacturing import Hole, _cut, _points, _describe_pattern
+from .manufacturing import _cut, _points, _describe_pattern
 
 _OVERSHOOT = 0.1
 
@@ -46,6 +46,8 @@ class InsertPocket:
         depth: Pocket depth in millimetres.
         insert_outer_diameter: Optional measured insert outer diameter in
             millimetres, used to bound installed-fit validation.
+        entry: Optional wider Counterbore at the mouth only. Depth is measured
+            from the same face as the bore. The blind floor stays fixed.
 
     A catalogue thread size does not determine printed pocket fit. Choose
     dimensions using the supplier's guidance and a process-specific coupon.
@@ -53,12 +55,86 @@ class InsertPocket:
     diameter: float
     depth: float
     insert_outer_diameter: float | None = None
+    entry: Counterbore | None = None
 
     def __post_init__(self):
         positive(self.diameter, "Pocket diameter")
         positive(self.depth, "Pocket depth")
         if self.insert_outer_diameter is not None:
             positive(self.insert_outer_diameter, "Insert outer diameter")
+        if self.entry is not None:
+            if not isinstance(self.entry, Counterbore) or self.entry.diameter <= self.diameter:
+                raise ValueError("Entry counterbore must be wider than the insert pocket")
+            if self.entry.depth >= self.depth:
+                raise ValueError("Entry must leave a positive length of receiving bore")
+
+    def describe(self):
+        data = {"diameter": self.diameter, "depth": self.depth,
+                "insert_outer_diameter": self.insert_outer_diameter}
+        if self.entry:
+            data["entry"] = asdict(self.entry)
+        return data
+
+    def _validate_insert(self, insert):
+        if insert.kind != "heat_set_insert" or insert.length_mm is None:
+            raise ValueError("An insert pocket needs a heat-set insert with an explicit length")
+        positive(insert.length_mm, "Insert length")
+        if self.depth < insert.length_mm:
+            raise ValueError("Pocket must accommodate the insert length")
+        if (self.insert_outer_diameter is not None and insert.insert_profile
+                and not math.isclose(self.insert_outer_diameter, insert.insert_profile.outer_diameter_mm)):
+            raise ValueError("Pocket and insert specify different outer diameters")
+
+    def fit(self, insert, *, undersize=0, clearance=0):
+        """Report predicted cold entry, diametral interference and floor clearance.
+
+        Undersize is CAD diameter minus printed diameter. Clearance is the
+        desired diametral gap at the pilot. Neither value alters the model.
+        """
+        from ..inserts import assess
+        self._validate_insert(insert)
+        return assess(self.describe(), insert.describe(), undersize=undersize, clearance=clearance)
+
+    def with_lead_in(self, insert, *, clearance, undersize=0):
+        """Return a new pocket sized for the full pilot, preserving the bore.
+
+        Uses a measured insert and positive diametral clearance. Returns the
+        original pocket when it already fits. Rejects an automatic relief
+        that would reach the knurl OD or consume the entire grip length.
+        """
+        positive(clearance, "Pilot clearance")
+        fit = self.fit(insert, undersize=undersize, clearance=clearance)
+        if fit["status"] == "pass":
+            return self
+        if not fit["suggested_entry"]:
+            raise ValueError("Cannot size a lead-in without a measured pilot and remaining knurl interference")
+        return replace(self, entry=Counterbore(**fit["suggested_entry"],
+                                             entry_extension=self.entry.entry_extension if self.entry else 0))
+
+    def _cutters(self, frame, x, y, sign):
+        sizes = [(self.diameter, self.depth, 0)]
+        if self.entry:
+            sizes.append((self.entry.diameter, self.entry.depth, self.entry.entry_extension))
+        return tuple(cq.Solid.makeCylinder(d/2, depth + extension + _OVERSHOOT,
+                     (x, y, -extension-_OVERSHOOT if sign > 0 else -depth)).moved(frame.location)
+                     for d, depth, extension in sizes)
+
+    def overlap_bound(self, insert):
+        """Maximum installed overlap of the stepped envelope and the receiving pocket."""
+        profile = insert.insert_profile
+        outer = profile.outer_diameter_mm if profile else self.insert_outer_diameter
+        if outer is None:
+            return None
+        length = insert.length_mm
+        shoulder = length - profile.pilot_length_mm if profile else length
+        relief = min(length, self.entry.depth) if self.entry else 0
+        stops = sorted({0, shoulder, relief, length})
+        volume = 0
+        for start, end in zip(stops, stops[1:]):
+            od = outer if start < shoulder else profile.pilot_diameter_mm
+            bore = self.entry.diameter if start < relief else self.diameter
+            volume += math.pi/4 * max(0, od**2 - bore**2) * (end-start)
+        return volume
 
     def feature(self, *, at=Frame(), pattern=None, insert=None):
         """Create a standalone owned feature for this pocket.
@@ -84,19 +160,15 @@ class InsertPocketFeature:
 
     def __post_init__(self):
         if self.insert is not None:
-            if self.insert.kind != "heat_set_insert" or self.insert.length_mm is None:
-                raise ValueError("An insert pocket needs a heat-set insert with an explicit length")
-            if self.pocket.depth < self.insert.length_mm:
-                raise ValueError("Pocket must accommodate the insert length")
+            self.pocket._validate_insert(self.insert)
 
     def apply(self, body):
-        return Hole(self.pocket.diameter, self.pocket.depth, self.at, self.pattern).apply(body)
+        return _cut(body, [self.pocket._cutters(self.at, x, y, 1) for x, y in _points(self.pattern)])
 
     def describe(self):
-        return {"kind": "insert-pocket", "diameter": self.pocket.diameter, "depth": self.pocket.depth,
+        return {"kind": "insert-pocket", **self.pocket.describe(),
                 "frame": self.at.describe(), "pattern": _describe_pattern(self.pattern),
                 "insert": self.insert.describe() if self.insert else None,
-                "insert_outer_diameter": self.pocket.insert_outer_diameter,
                 "operations": ([{"kind": "install-insert", "quantity": len(_points(self.pattern)),
                                 "spec_id": self.insert.id}] if self.insert else [])}
 
@@ -123,8 +195,10 @@ class InsertBoss(InsertPocketFeature):
         super().__post_init__()
         positive(self.outer_diameter, "Boss outer diameter")
         positive(self.depth, "Boss depth")
-        if self.outer_diameter <= self.pocket.diameter:
-            raise ValueError("Boss must leave a positive wall around its pocket")
+        profile = self.insert.insert_profile if self.insert else None
+        outer = profile.outer_diameter_mm if profile else self.pocket.insert_outer_diameter
+        if self.outer_diameter <= max((self.pocket.entry or self.pocket).diameter, outer or 0):
+            raise ValueError("Boss must leave a positive wall around its pocket and insert")
         if self.depth < self.pocket.depth:
             raise ValueError("Boss depth must accommodate its pocket")
 
@@ -244,11 +318,7 @@ class InsertMount(_Mount):
             raise ValueError("Screw and insert threads must match")
         positive(self.clearance_diameter, "Clearance diameter")
         positive(self.minimum_engagement, "Minimum engagement")
-        if self.insert.length_mm is None:
-            raise ValueError("Insert length must be specified")
-        positive(self.insert.length_mm, "Insert length")
-        if self.pocket.depth < self.insert.length_mm:
-            raise ValueError("Pocket must accommodate the insert length")
+        self.pocket._validate_insert(self.insert)
 
     def insert_side(self, *, at=Frame(), supplied=False):
         """Create the receiving insert role owned by a Part or Purchased definition.
@@ -266,8 +336,7 @@ class InsertMount(_Mount):
         return {"kind": "insert-mount", "pattern": self.pattern.describe(),
                 "screw": self.screw.describe(), "insert": self.insert.describe(),
                 "clearance_diameter": self.clearance_diameter,
-                "pocket": {"diameter": self.pocket.diameter, "depth": self.pocket.depth,
-                           "insert_outer_diameter": self.pocket.insert_outer_diameter},
+                "pocket": self.pocket.describe(),
                 "minimum_engagement": self.minimum_engagement}
 
     def fastening(self, name, *, through, into, frame, clearance, joint=None, via=()):
@@ -425,9 +494,12 @@ class MountFeature:
             return ()
         cutters = []
         for x, y in self.mount.pattern.points:
-            if self.role in {"insert", "threaded"}:
-                diameter = self.mount.pocket.diameter if self.role == "insert" else self.mount.pilot_diameter
-                depth = self.mount.pocket.depth if self.role == "insert" else self.mount.hole_depth
+            if self.role == "insert":
+                cutters.append(self.mount.pocket._cutters(self.at, x, y, -1))
+                continue
+            if self.role == "threaded":
+                diameter = self.mount.pilot_diameter
+                depth = self.mount.hole_depth
                 items = [cq.Solid.makeCylinder(diameter/2, depth+_OVERSHOOT, (x,y,-depth))]
             else:
                 bottom = self.offset-_OVERSHOOT

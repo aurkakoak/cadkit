@@ -17,9 +17,10 @@ from ._project import Parameter, Check
 
 from .mechanics import Joint, Interface, Fastening, AccessEnvelope
 from .fasteners import FastenerSpec, HardwareItem, FastenerSite
+from .inserts import insert_coupon
 
 __all__ = [*_design_exports, "Project", "Parameter", "Check", "Joint", "Interface",
-           "Fastening", "AccessEnvelope", "FastenerSpec", "HardwareItem", "FastenerSite"]
+           "Fastening", "AccessEnvelope", "FastenerSpec", "HardwareItem", "FastenerSite", "insert_coupon"]
 
 from .variants import Variant, Variants
 __all__ += ["Variant", "Variants"]

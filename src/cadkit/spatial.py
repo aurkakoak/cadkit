@@ -12,6 +12,7 @@ from OCP.BRepBndLib import BRepBndLib
 from .design.frames import Frame, PolarPattern
 from .geometry import Mesh
 from .inspection import native_distance
+from .inserts import pocket_data
 
 
 def _source(project, info):
@@ -39,6 +40,12 @@ def _sites(info, record):
     installed = Frame(**data["design_frame"]).location
     matches = []
     for name, feature in data["design"].get("features", {}).items():
+        insert = pocket_data(feature)
+        sign = 1
+        if insert:
+            pocket, _, pattern, sign = insert
+            feature = dict(feature, diameter=pocket["diameter"], depth=pocket["depth"],
+                           pattern=pattern, recess=pocket.get("entry", {}))
         if "frame" not in feature or "depth" not in feature:
             continue
         diameters = [
@@ -62,7 +69,7 @@ def _sites(info, record):
             delta = cq.Vector(*record["axis_point"]) - origin
             if (
                 delta.cross(plane.zDir).Length < 1e-5
-                and -1e-5 <= delta.dot(plane.zDir) <= feature["depth"] + 1e-5
+                and -1e-5 <= sign * delta.dot(plane.zDir) <= feature["depth"] + 1e-5
             ):
                 matches.append({"name": name, "site": index, "origin": origin.toTuple()})
     return matches

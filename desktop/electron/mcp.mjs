@@ -39,6 +39,7 @@ for (const [name, definition] of Object.entries(definitions)) {
           "wait_for_build",
           "inspect",
           "inspect_connection",
+          "inspect_inserts",
           "query_geometry",
           "design_inputs",
           "check_requirements",

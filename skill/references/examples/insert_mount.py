@@ -7,20 +7,25 @@ from cadkit import FastenerSpec
 import cadkit as ck
 
 
-def insert_envelope(spec):
-    model = cq.Workplane("XY").circle(2.3).circle(1.5).extrude(spec.length_mm).val()
-    model.thread_diameter, model.thread_pitch = 3, .5
-    return model
+# Illustrative measurements only. Use your insert and a coupon from your printer.
+PILOT_DIAMETER = 4.01
+PILOT_LENGTH = .6
+BORE_DIAMETER = 4.0
+ENTRY_DIAMETER = 4.1
+ENTRY_DEPTH = .8
+INSERT = FastenerSpec.heat_set(
+    "M3-0.5", length_mm=5.7, outer_diameter_mm=4.6,
+    pilot_diameter_mm=PILOT_DIAMETER, pilot_length_mm=PILOT_LENGTH, manufacturer="Example",
+)
+POCKET = ck.InsertPocket(BORE_DIAMETER, 6.7, entry=ck.Counterbore(ENTRY_DIAMETER, ENTRY_DEPTH))
 
 
 MOUNT = ck.InsertMount(
     pattern=ck.PolarPattern(8, (0, 180)),
     screw=FastenerSpec("socket_head_cap_screw", "M3-0.5", length_mm=6),
-    insert=FastenerSpec("heat_set_insert", "M3-0.5", length_mm=5.7,
-                        factory=insert_envelope, representation="envelope",
-                        description="Example envelope; choose and calibrate the purchased insert."),
+    insert=INSERT,
     clearance_diameter=3.4,
-    pocket=ck.InsertPocket(diameter=4, depth=6.7),
+    pocket=POCKET,
     minimum_engagement=3,
 )
 

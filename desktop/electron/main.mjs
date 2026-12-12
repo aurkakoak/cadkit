@@ -447,7 +447,8 @@ async function runTool(session, method, params, client) {
             : "pass",
     };
   }
-  if (method === "query_geometry") return current.call(method, params);
+  if (method === "query_geometry" || method === "inspect_inserts")
+    return current.call(method, params);
   if (method === "select_geometry") {
     const { show, ...request } = params;
     const result = await current.call(method, request);
@@ -1546,6 +1547,21 @@ handle("cadkit:design", async (method, params) => {
   const session = requireSession();
   checkRevision(session, params.revision);
   if (method === "proposal_scene") return session.review.get(params.id).scene;
+  if (method === "export_insert_coupon") {
+    const selected = await dialog.showSaveDialog(window, {
+      title: "Export insert coupon",
+      defaultPath: path.join(session.target.projectDir, "insert-coupon.stl"),
+      filters: [{ name: "STL", extensions: ["stl"] }],
+    });
+    if (selected.canceled) return null;
+    checkRevision(session, params.revision);
+    if (session.status.phase !== "ready")
+      throw new Error("Wait for the current build");
+    return session.current.call(method, {
+      ...params,
+      output: selected.filePath,
+    });
+  }
   if (method === "apply_proposal") {
     if (session.status.phase !== "ready")
       throw new Error("Wait for the current build");
@@ -1561,6 +1577,7 @@ handle("cadkit:design", async (method, params) => {
   }
   if (
     ![
+      "inspect_inserts",
       "select_geometry",
       "probe_fit",
       "check_requirements",

@@ -408,6 +408,22 @@ def validate_mechanics(project, assembly=None, *, scan_collisions=True, toleranc
             finding("joint", joint.name, "movement", "unverified", "Travel and swept operating collisions have not been checked", ids)
         finding("joint", joint.name, "alignment", "unverified", "Joint frame is authored intent; mate alignment and load capacity are not solved", ids)
 
+    # Installed press-fit overlap does not establish that a cold pilot can start.
+    from .inserts import inspect_inserts
+    receivers = inspect_inserts(
+        {path: {"metadata": c.metadata, "part": c.part} for path, c in index.items()},
+        models=models,
+    )
+    for row in receivers["receivers"]:
+        fit = row["fit"]
+        if fit["pilot_diameter_mm"] is None:
+            continue
+        message = {"fail": "Check pilot entry and bore interference",
+                   "pass": "Pilot starts in nominal CAD. Retention and print accuracy remain unverified.",
+                   "unverified": "Pilot entry is unverified on supplied geometry"}[fit["status"]]
+        finding("assembly", row["id"], "insert-start-" + row["feature"], fit["status"],
+                message, [row["id"]], fit=fit, sites=row["sites"])
+
     pair_interfaces = {}
     region_cache = {}
     for interface in project.interfaces:

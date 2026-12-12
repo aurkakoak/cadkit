@@ -180,3 +180,50 @@ your own notes unless asked to clear others.
   chosen presenter when there is one. **Take over** (`Esc`) blocks view changes
   for 10 seconds. Read-only tools (`get_state`, `inspect`, `feedback` reads)
   stay available.
+
+## Heat-set inserts
+
+Call `inspect_inserts` with the active revision. Read `counts`, then select a
+receiver by `id` and `feature`. A site provides the world-space entry point,
+insertion axis and status. Never infer pilot dimensions from M3 or the knurl
+OD. Supply measured pilot diameter and length together for one specification.
+This example tests hypothetical measurements against an existing build.
+
+```json
+{"revision":"…","id":"/insert-mount/base","feature":"mount","pilot_diameter":4.01,"pilot_length":0.6,"undersize":0.03,"clearance":0.05,"entry_diameter":4.1,"entry_depth":0.8,"native":true}
+```
+
+Use `trial_bore` instead of the entry pair for a straight hole. Compare
+`fit` with `trial.fit` and report the limiting clearance and remaining body
+interference. `native` intersects the cold pilot with the **current** receiver
+only. A trial cannot prove wall thickness, retention or seating in the real
+print. No command here changes the project. Use an explicit edit or design
+proposal and re-check the new revision.
+
+### Calibration and CLI
+
+Use **Heat-set inserts** in the assembly or part inspector. Choose a receiver
+and compare **Stepped** and **Straight** trials. For a 4.0 mm M3 pocket the
+initial trial is 4.1 mm. This is an editable experiment. Leave both pilot
+fields blank when measurements are missing. Use **Calibration strip** to export
+an engraved STL even before measuring the ring.
+
+```sh
+cadkit insert-coupon --bore 4 --depth 6.7 --entry-depth 0.8 \
+  --diameters 4 4.05 4.1 4.15 4.2 --output build/entries.stl
+cadkit --project project:PROJECT inserts --native
+```
+
+The first command creates one straight control and four stepped entries with a
+common 4 mm bore. Omit `--entry-depth` to vary the full bore. Use `.step` for
+editable solids. Print with the intended material, orientation and settings.
+Try the unheated pilot first, then install samples and check retention.
+
+The second command lists declared receivers in installed coordinates. A
+missing pilot stays `unverified`. Supply `--id` and `--feature` to check one
+receiver. Add `--pilot-diameter` and `--pilot-length` together to test a measured
+ring, plus `--undersize` and `--clearance` as needed. Compare a `--trial-bore`
+or a pair of `--entry-diameter` and `--entry-depth` values. These trials do
+not modify CAD. Native intersections use the current receiver solid only.
+The exit code is 1 for a failed current site. Check the unverified count
+before declaring success.

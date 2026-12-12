@@ -32,12 +32,20 @@ Thread strings are provider keys, such as `M3-0.5`; vendor inserts may use
 provider-specific size strings. Dimensions and simple hardware geometry are
 loaded lazily. Catalogue support depends on the pinned provider's tables.
 
+For [heat-set inserts](design-mounts.md#heat-set-inserts), use
+`FastenerSpec.heat_set` to record a measured body, pilot and explicit metric
+thread. Its stepped envelope starts at the flush face. The smaller pilot is
+at the leading end along local +Z. These dimensions contribute to the hardware
+identity and the installed overlap limit. Existing supplier factories and
+catalogue specifications can still use explicit pocket dimensions.
+
 ::: cadkit.fasteners.FastenerSpec
     options:
       show_root_heading: true
       show_root_full_path: false
       heading_level: 2
       members:
+        - heat_set
         - id
         - describe
         - catalogue

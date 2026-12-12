@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { AnnotationMarkdown } from "./AnnotationCard";
+import { InsertPanel } from "./InsertPanel";
 import { ConnectionIcon, ConnectionInspector } from "./ConnectionsPanel";
 import { FindingList, ValidationPanel } from "./ValidationPanel";
 import { findingSubject } from "./validation";
@@ -271,6 +272,24 @@ export function ContextPanel(props: ContextPanelProps) {
     mechanicalReport?.findings.filter((f) => f.status === "fail") ?? [];
 
   const showPartFooter = Boolean(isPartMode && part);
+  const receivers = (scene?.inserts ?? []).filter((row) =>
+    chosen ? row.id === chosen.id : !part || row.part === part.name,
+  );
+  const inserts = scene && receivers.length > 0 && (
+    <ContextSection
+      id={isPartMode ? "part-inserts" : "assembly-inserts"}
+      title="Heat-set inserts"
+      defaultOpen={isPartMode}
+      badge={receivers.reduce((sum, row) => sum + row.sites.length, 0)}
+    >
+      <InsertPanel
+        key={JSON.stringify([scene.revision, chosen?.id, part?.name])}
+        revision={scene.revision}
+        receivers={receivers}
+        onPick={chosen ? undefined : onPick}
+      />
+    </ContextSection>
+  );
 
   return (
     <aside
@@ -576,6 +595,7 @@ export function ContextPanel(props: ContextPanelProps) {
               </div>
             )}
 
+            {inserts}
             {part && (
               <ContextSection
                 id="manufacturing"
@@ -770,6 +790,7 @@ export function ContextPanel(props: ContextPanelProps) {
               </div>
             )}
 
+            {inserts}
             <ContextSection
               id="assembly-checks"
               title="Checks"
