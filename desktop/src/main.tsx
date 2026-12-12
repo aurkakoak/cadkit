@@ -64,7 +64,7 @@ import { annotationNodes } from "./annotations";
 import {
   AgentHeaderControls,
   AgentPresenceBar,
-  type AgentPresenceState,
+  livePresence,
 } from "./AgentPresence";
 import { defaultClipState, mergeClipCommand, sceneBounds } from "./clip";
 import {
@@ -75,13 +75,13 @@ import {
 import { initialVisibility, isIsolated, visibilityReducer } from "./visibility";
 import type {
   AgentActivityEntry,
-  AgentCursorState,
-  AgentFocusState,
+  AgentControlState,
+  AgentState,
+  FitProbe,
   ClipState,
   CompareMode,
   Component,
   DiffStatus,
-  FeedbackPromptState,
   Measurement,
   Snapshot,
   Status,
@@ -368,6 +368,7 @@ function ProjectWorkbench({
   }, [activeGuide, motionPlayer]);
   const previewActive = offsets.size > 0 || motionActive || !!activeGuide;
   const [partName, setPartName] = useState<string | null>(null);
+  const [fitProbe, setFitProbe] = useState<FitProbe | null>(null);
   const [measurement, setMeasurement] = useState<Measurement | null>(null);
   const [measuring, setMeasuring] = useState(false);
   const [measureError, setMeasureError] = useState("");
@@ -394,21 +395,41 @@ function ProjectWorkbench({
   const [renderOpen, setRenderOpen] = useState(false);
   const [printParts, setPrintParts] = useState<string[] | null>(null);
   const [agentSeen, setAgentSeen] = useState(false);
-  const [agentFollow, setAgentFollow] = useState(true);
-  const [agentBlockedUntil, setAgentBlockedUntil] = useState(0);
-  const [agentPresence, setAgentPresence] = useState<AgentPresenceState | null>(
-    null,
+  const [agentControl, setAgentControl] = useState<AgentControlState>({
+    follow: true,
+    followAuthor: null,
+    blockedUntil: 0,
+  });
+  const [agents, setAgents] = useState<AgentState[]>([]);
+  const presence = useMemo(() => livePresence(agents), [agents]);
+  const agentCursors = useMemo(
+    () =>
+      presence.flatMap(({ agent, anchor, author, label, active, step }) =>
+        anchor
+          ? [
+              {
+                anchor,
+                colorIndex: agent.colorIndex,
+                author,
+                label: step ? `${label} (${step})` : label,
+                active,
+              },
+            ]
+          : [],
+      ),
+    [presence],
   );
-  const [agentCursor, setAgentCursor] = useState<AgentCursorState | null>(null);
-  const [agentFocus, setAgentFocus] = useState<AgentFocusState | null>(null);
-  const [feedbackPrompt, setFeedbackPrompt] =
-    useState<FeedbackPromptState | null>(null);
-  const [recentVote, setRecentVote] = useState<"up" | "down" | null>(null);
-  const [pendingNoteId, setPendingNoteId] = useState<number | null>(null);
+  const [recentVote, setRecentVote] = useState<{
+    author: string;
+    vote: "up" | "down";
+  } | null>(null);
+  const [pendingNotes, setPendingNotes] = useState<
+    { id: number; author: string }[]
+  >([]);
+  const pendingNote = pendingNotes[0];
   const [agentHistory, setAgentHistory] = useState<AgentActivityEntry[]>([]);
   const [activityOpen, setActivityOpen] = useState(false);
   const [capturing, setCapturing] = useState(false);
-  const presenceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const voteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const viewportApi = useRef<ViewportApi | null>(null);
   const forcedMeasurement = useRef<Measurement | null>(null);
@@ -474,6 +495,7 @@ function ProjectWorkbench({
     currentRevision.current = next.revision;
     sceneRef.current = next;
     setScene(next);
+    setFitProbe(null);
     if (prevScene) {
       const effectiveBaseline =
         baselinePinnedRef.current && baselineSceneRef.current
@@ -559,37 +581,21 @@ function ProjectWorkbench({
         return;
       if (event.type === "scene") acceptScene(event.scene);
       if (event.type === "status") setStatus(event);
-      if (event.type === "agent-seen") setAgentSeen(true);
+      if (event.type === "agents") {
+        if (event.agents.length) setAgentSeen(true);
+        setAgents(event.agents);
+      }
       if (event.type === "agent-control") {
-        setAgentSeen(true);
-        setAgentFollow(event.follow);
-        setAgentBlockedUntil(event.blockedUntil);
-        if (!event.follow && event.blockedUntil > Date.now()) {
-          if (presenceTimer.current) {
-            clearTimeout(presenceTimer.current);
-            presenceTimer.current = null;
-          }
-          setAgentPresence(null);
-          setAgentCursor(null);
-          setAgentFocus(null);
-          setFeedbackPrompt(null);
-          setPendingNoteId(null);
-        }
-      }
-      if (event.type === "agent-focus") {
-        setAgentSeen(true);
-        setAgentFocus(event.focus);
-      }
-      if (event.type === "feedback-prompt") {
-        setAgentSeen(true);
-        setFeedbackPrompt(event.prompt);
+        setAgentControl(event);
+        if (!event.follow && event.blockedUntil > Date.now())
+          setPendingNotes([]);
       }
       if (event.type === "user-feedback") {
         const fb = event.entry;
         const entry: AgentActivityEntry = {
           id: 1_000_000 + fb.id,
           phase: "done",
-          author: "you",
+          author: `you → ${fb.author}`,
           method: "user_feedback",
           label: fb.vote === "up" ? "👍 Approved" : "👎 Flagged",
           detail: fb.note || fb.promptText || "",
@@ -629,40 +635,6 @@ function ProjectWorkbench({
           }
           return [...before.slice(-49), entry];
         });
-        const isRunning = entry.phase === "start";
-        setAgentPresence({
-          id: entry.id,
-          author: entry.author,
-          label: entry.label,
-          detail: entry.detail,
-          active: isRunning,
-        });
-        if (entry.point) {
-          setAgentCursor({
-            author: entry.author,
-            label: entry.label,
-            anchor: entry.point,
-            active: isRunning,
-          });
-        } else {
-          setAgentCursor((before) =>
-            before && before.author === entry.author
-              ? { ...before, label: entry.label, active: isRunning }
-              : before,
-          );
-        }
-        if (presenceTimer.current) {
-          clearTimeout(presenceTimer.current);
-          presenceTimer.current = null;
-        }
-        if (!isRunning) {
-          const finishedId = entry.id;
-          presenceTimer.current = setTimeout(() => {
-            presenceTimer.current = null;
-            setAgentPresence((cur) => (cur?.id === finishedId ? null : cur));
-            setAgentCursor((cur) => (cur && !cur.active ? null : cur));
-          }, 4000);
-        }
       }
     });
     window.cadkit
@@ -672,13 +644,20 @@ function ProjectWorkbench({
           return;
         if (result.scene) acceptScene(result.scene);
         setStatus(result.status);
+        if (result.agents?.length) {
+          setAgents(result.agents);
+          setAgentSeen(true);
+        }
+        if (result.agentControl) {
+          setAgentControl(result.agentControl);
+          if (!result.agentControl.follow) setAgentSeen(true);
+        }
       })
       .catch((error) => {
         if (live) setStatus({ phase: "error", message: error.message });
       });
     return () => {
       live = false;
-      if (presenceTimer.current) clearTimeout(presenceTimer.current);
       if (voteTimer.current) clearTimeout(voteTimer.current);
       off();
     };
@@ -798,6 +777,7 @@ function ProjectWorkbench({
         hidden.size ||
         highlights.ids.length ||
         annotations.length ||
+        fitProbe ||
         previewActive ||
         compareMode !== "off")
     )
@@ -985,6 +965,14 @@ function ProjectWorkbench({
           })),
         }
       : null,
+    fitProbe: fitProbe && {
+      author: fitProbe.author,
+      track: fitProbe.track,
+      baselineRevision: fitProbe.baselineRevision,
+      ids: fitProbe.ids,
+      index: fitProbe.index,
+      sample: fitProbe.samples[fitProbe.index],
+    },
     measurement,
     measuring,
     measureError,
@@ -1000,84 +988,55 @@ function ProjectWorkbench({
     diff: serializeDiffForState(rawDiff),
     viewport: viewportApi.current?.rectangle() ?? null,
   });
-  const setFollow = (enabled: boolean) => {
-    setAgentFollow(enabled);
+  const setFollow = (enabled: boolean, author?: string | null) => {
     void window.cadkit
-      .setAgentFollow(enabled)
-      .then((state) => {
-        setAgentFollow(state.follow);
-        setAgentBlockedUntil(state.blockedUntil);
-      })
-      .catch(() => {});
+      .setAgentFollow(enabled, author)
+      .catch((error) => setNotice(error.message));
   };
   const takeOver = () => {
-    if (presenceTimer.current) {
-      clearTimeout(presenceTimer.current);
-      presenceTimer.current = null;
-    }
-    setAgentPresence(null);
-    setAgentCursor(null);
-    setAgentFocus(null);
-    setFeedbackPrompt(null);
-    setPendingNoteId(null);
-    setAgentFollow(false);
+    setPendingNotes([]);
     void window.cadkit
       .takeOverAgent()
-      .then((state) => {
-        setAgentFollow(state.follow);
-        setAgentBlockedUntil(state.blockedUntil);
-      })
-      .catch(() => {});
+      .catch((error) => setNotice(error.message));
   };
-  const submitVote = (vote: "up" | "down") => {
-    setRecentVote(vote);
-    if (voteTimer.current) clearTimeout(voteTimer.current);
-    voteTimer.current = setTimeout(() => {
-      voteTimer.current = null;
-      setRecentVote(null);
-    }, 2000);
-    if (vote === "up") setPendingNoteId(null);
+  const submitVote = (agent: AgentState, vote: "up" | "down") => {
     void window.cadkit
       .sendUserFeedback({
+        author: agent.author,
+        promptId: agent.prompt?.id ?? null,
         vote,
         targetIds: selected,
         connection: selectedConnection,
         revision: scene?.revision,
       })
       .then((entry) => {
-        if (vote === "down") setPendingNoteId(entry.id);
+        setRecentVote({ author: entry.author, vote });
+        if (voteTimer.current) clearTimeout(voteTimer.current);
+        voteTimer.current = setTimeout(() => setRecentVote(null), 2000);
+        if (vote === "down")
+          setPendingNotes((notes) => [
+            ...notes,
+            { id: entry.id, author: entry.author },
+          ]);
       })
-      .catch(() => {});
+      .catch((error) => setNotice(error.message));
   };
-  const submitFeedbackNote = (id: number, note: string) => {
-    setPendingNoteId(null);
-    if (!note.trim()) return;
-    void window.cadkit.updateUserFeedbackNote(id, note).catch(() => {});
+  const dismissFeedbackNote = (id: number) =>
+    setPendingNotes((notes) => notes.filter((note) => note.id !== id));
+  const submitFeedbackNote = async (id: number, note: string) => {
+    try {
+      if (
+        note.trim() &&
+        !(await window.cadkit.updateUserFeedbackNote(id, note))
+      ) {
+        setNotice("Feedback expired");
+        return;
+      }
+      dismissFeedbackNote(id);
+    } catch (error) {
+      setNotice(String(error));
+    }
   };
-  const displayedCursor: AgentCursorState | null = useMemo(() => {
-    if (agentCursor) return agentCursor;
-    if (feedbackPrompt?.point) {
-      return {
-        author: feedbackPrompt.author,
-        label: feedbackPrompt.prompt,
-        anchor: feedbackPrompt.point,
-        active: true,
-      };
-    }
-    if (agentFocus?.point) {
-      const label =
-        agentFocus.step != null && agentFocus.total != null
-          ? `${agentFocus.status} (${agentFocus.step}/${agentFocus.total})`
-          : agentFocus.status;
-      return {
-        author: agentFocus.author,
-        label,
-        anchor: agentFocus.point,
-        active: true,
-      };
-    }
-    return null;
-  }, [agentCursor, feedbackPrompt, agentFocus]);
   const focusActivityEntry = (entry: AgentActivityEntry) => {
     if (!scene || !entry.targetIds.length) return;
     const valid = entry.targetIds.filter((id) =>
@@ -1106,7 +1065,7 @@ function ProjectWorkbench({
           setActivityOpen(false);
           return;
         }
-        if (agentPresence || agentFocus || feedbackPrompt) {
+        if (presence.length) {
           takeOver();
           return;
         }
@@ -1187,9 +1146,7 @@ function ProjectWorkbench({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     activityOpen,
-    agentPresence,
-    agentFocus,
-    feedbackPrompt,
+    presence.length,
     editingAnnotation,
     renderOpen,
     printParts,
@@ -1427,6 +1384,14 @@ function ProjectWorkbench({
         },
         diff: serializeDiffForState(rawDiff),
       };
+    } else if (method === "show_fit_probe") {
+      if (previewActive || compareMode !== "off" || sectionView)
+        throw new Error(
+          "Return to the installed 3D view before showing a fit probe",
+        );
+      flushSync(() => setFitProbe({ ...params, index: params.worst }));
+    } else if (method === "clear_fit_probe") {
+      flushSync(() => setFitProbe(null));
     } else if (method === "show_measurement") {
       if (previewActive)
         throw new Error("Return to the installed pose before measuring");
@@ -1882,8 +1847,10 @@ function ProjectWorkbench({
           </span>
           <AgentHeaderControls
             seen={agentSeen}
-            follow={agentFollow}
-            blockedUntil={agentBlockedUntil}
+            agents={agents}
+            follow={agentControl.follow}
+            followAuthor={agentControl.followAuthor}
+            blockedUntil={agentControl.blockedUntil}
             entries={agentHistory}
             open={activityOpen}
             recentVote={recentVote}
@@ -1892,6 +1859,11 @@ function ProjectWorkbench({
             onVote={submitVote}
             onSelectEntry={focusActivityEntry}
             onClearHistory={() => setAgentHistory([])}
+            onDismissAgent={(author) =>
+              void window.cadkit
+                .dismissAgent(author)
+                .catch((e) => setNotice(e.message))
+            }
           />
           <button
             className="icon-button"
@@ -2235,20 +2207,26 @@ function ProjectWorkbench({
             </button>
           </div>
         </aside>
-        <main className="canvas-panel">
+        <main
+          className="canvas-panel"
+          style={
+            {
+              "--agent-extra": `${Math.max(0, Math.min(3, presence.length) - 1) * 36 + (pendingNote && presence.length ? 39 : 0)}px`,
+            } as React.CSSProperties
+          }
+        >
           <AgentPresenceBar
-            presence={agentPresence}
-            focus={agentFocus}
-            feedbackPrompt={feedbackPrompt}
-            follow={agentFollow}
+            presence={presence}
+            follow={agentControl.follow}
+            followAuthor={agentControl.followAuthor}
             hidden={capturing}
             recentVote={recentVote}
-            pendingNoteId={pendingNoteId}
+            pendingNote={pendingNote}
             onFollow={setFollow}
             onTakeOver={takeOver}
             onVote={submitVote}
             onSubmitNote={submitFeedbackNote}
-            onDismissNote={() => setPendingNoteId(null)}
+            onDismissNote={dismissFeedbackNote}
           />
           {!activeGuide && (
             <button
@@ -2286,6 +2264,24 @@ function ProjectWorkbench({
               }
             >
               <Viewport
+                fitProbe={
+                  previewActive || compareMode !== "off" || sectionView
+                    ? null
+                    : fitProbe
+                }
+                onFitSample={(index) => {
+                  if (!fitProbe) return;
+                  setFitProbe(index === null ? null : { ...fitProbe, index });
+                  void window.cadkit
+                    .recordUserAction({
+                      type: "fit_sample",
+                      author: fitProbe.author,
+                      ids: fitProbe.ids,
+                      index,
+                      revision: fitProbe.revision,
+                    })
+                    .catch(() => {});
+                }}
                 sectionView={
                   previewActive || compareMode === "before" ? null : sectionView
                 }
@@ -2353,9 +2349,7 @@ function ProjectWorkbench({
                       : []
                 }
                 annotations={motionActive || activeGuide ? [] : annotations}
-                agentCursor={
-                  motionActive || activeGuide ? null : displayedCursor
-                }
+                agentCursors={motionActive || activeGuide ? [] : agentCursors}
                 hideAgentOverlay={capturing}
                 clip={clip}
                 onClipChange={(next) => {

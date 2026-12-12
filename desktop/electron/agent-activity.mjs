@@ -2,6 +2,7 @@
 
 const QUIET_METHODS = new Set([
   "get_state",
+  "wait_for_build",
   "screenshot",
   "slicer_settings",
   "slice_status",
@@ -24,6 +25,7 @@ export function isReadOnlyMethod(method, params = {}) {
   if (
     [
       "get_state",
+      "wait_for_build",
       "inspect",
       "inspect_connection",
       "mechanical_report",
@@ -63,6 +65,7 @@ export function isReadOnlyMethod(method, params = {}) {
     const p = params ?? {};
     return p.prompt === undefined && p.clearPrompt === undefined;
   }
+  if (method === "probe_fit") return params.show !== true;
   if (method === "measure" || method === "section_view") {
     return params?.show === false;
   }
@@ -125,6 +128,8 @@ export function describeAction(method, params = {}, reason) {
       if (params.pose) return "Camera pose";
       if (params.zoom !== undefined) return "Zoom";
       return "Camera";
+    case "probe_fit":
+      return `Fit ${listNames(params.ids)}`;
     case "measure":
       return params.ids?.length
         ? `Measure ${listNames(params.ids)}`
@@ -163,7 +168,7 @@ export function describeAction(method, params = {}, reason) {
     case "set_focus": {
       if (params.active === false) return "Clear focus";
       const text = params.status || "Focus";
-      if (params.step !== undefined && params.total !== undefined) {
+      if (params.step != null && params.total != null) {
         return `${text} (${params.step}/${params.total})`.slice(0, 80);
       }
       return text.slice(0, 80);
@@ -264,6 +269,21 @@ export function resolveActivityTarget(
 ) {
   if (!snapshot) return { targetIds: [], point: null };
 
+  if (method === "probe_fit") {
+    const pair = result?.samples[result.worst].pairs[0];
+    const targetIds = expandIds(
+      snapshot,
+      pair ? [params.ids[0], pair.id] : params.ids,
+    );
+    const ends = pair?.bounds ?? pair?.points;
+    return {
+      targetIds,
+      point: ends
+        ? ends[0].map((v, i) => (v + ends[1][i]) / 2)
+        : centerOfComponents(snapshot, targetIds),
+    };
+  }
+
   if (method === "measure") {
     const targetIds = expandIds(snapshot, params.ids ?? []);
     const pts = result?.points;
@@ -363,6 +383,14 @@ export function summarizeResult(method, result) {
   if (method === "feedback" && result.response?.vote) {
     const icon = result.response.vote === "up" ? "👍" : "👎";
     return result.response.note ? `${icon} ${result.response.note}` : icon;
+  }
+  if (method === "probe_fit") {
+    const pair = result.samples[result.worst].pairs[0];
+    return pair.kind === "overlap"
+      ? `${pair.overlap_mm3.toPrecision(4)} mm³`
+      : pair.kind === "contact"
+        ? "Contact"
+        : `${pair.gap_mm.toPrecision(4)} mm`;
   }
   if (method === "measure" && typeof result.minimum_mm === "number")
     return `${result.minimum_mm.toFixed(3)} mm`;

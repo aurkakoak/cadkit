@@ -3,6 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { packagedMcpOptions } from "../electron/runtime.mjs";
 import { electronTestArgs } from "./electron-test-options.mjs";
 
 const executable = process.argv[2];
@@ -42,11 +43,23 @@ try {
         `${path.sep}Resources${path.sep}python${path.sep}`,
       ),
   );
+  if (process.platform === "linux") {
+    delete env.DISPLAY;
+    delete env.WAYLAND_DISPLAY;
+  }
   await new Promise((resolve, reject) => {
+    const mcp = packagedMcpOptions({
+      projectDir: report.projectDir,
+      reference: "project:PROJECT",
+    });
     const child = spawn(
       path.resolve(executable),
-      electronTestArgs(["--mcp", "--project-dir", report.projectDir], env),
-      { cwd: temporary, env, stdio: ["pipe", "pipe", "pipe"] },
+      electronTestArgs(mcp.args, env),
+      {
+        cwd: temporary,
+        env: { ...env, ...mcp.env },
+        stdio: ["pipe", "pipe", "pipe"],
+      },
     );
     let output = "";
     let errors = "";

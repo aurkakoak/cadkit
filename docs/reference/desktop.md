@@ -71,7 +71,8 @@ assembly paths, and `parts` means manufacturing Part names.
 
 | Tool | Arguments | Behavior |
 | --- | --- | --- |
-| `get_state` | `{}` | Project/reference, build status/revision, tree, Parts, mechanics, selection, visibility, camera, notes and current measurement |
+| `get_state` | Optional `summary`, `query` | Full project and view by default. Summary returns target, Python, status, revision, selection, agents and user feedback. Query adds the first 100 component IDs and Part names matching a case-insensitive path or Part substring and the total `matchCount`. |
+| `wait_for_build` | Optional `afterRevision`, `waitSeconds=30` (0–45) | Wait for the current viewport to render a successful build, optionally requiring a different revision. Check `ready`, `timedOut` and `status`. A failed build may retain an old revision. |
 | `inspect` | Optional `ids` (up to 100) or `part` | Inspect explicit objects/Part or the current selection |
 | `select` | `revision`; either `ids` (up to 2) or `part` | Change selection; empty IDs clear it |
 | `visibility` | `revision`, `action`: `show` / `hide` / `isolate`, `ids=[]` | Show/hide objects or descendants; isolate toggles the selected set |
@@ -86,6 +87,38 @@ isolation are temporary.
 Native measurements include closest points. A measurement involving meshes is
 labelled approximate and has no invented analytic face information. A zero gap
 can mean contact **or overlap**; use validation to distinguish them.
+
+## Fit probes
+
+| Tool | Arguments | Behavior |
+| --- | --- | --- |
+| `probe_fit` | `revision`, `ids`, optional `travel`, `steps=8`, `track`, `show=false` | Compare the first component against each remaining component. Supply a world translation in mm to sample a straight path. |
+| `clear_fit_probe` | `{}` | Close the shared preview. |
+
+Use 1–16 explicit native solid obstacles and 1–20 steps. A path includes
+both endpoints, so the pair count is `(steps + 1) × obstacles`, limited to
+64. Omitting travel tests the installed pose once. Each sample returns the
+offset and pairs ordered by largest common volume then smallest distance.
+`worst` is the zero-based index of the most restrictive sample.
+
+A pair reports gap in mm and overlap in mm³. The contact thresholds are
+10⁻⁷ mm for distance and 10⁻⁵ mm³ for volume. Overlaps include a bounding
+box. Other results include closest points. Raw overlap can be intentional.
+Consult the declared mechanical interfaces. Results cover only the sampled
+positions and named obstacles. A component listed in `envelope_ids` represents
+a nominal envelope and leaves physical fit unverified.
+
+Set `track` to a short name to retain the first readings as a baseline. Use
+the same agent, name, IDs and offsets after a rebuild. Each pair includes its
+own `before` reading. Check `baselineRevision` and `baselineEnvelopeIds` before
+comparing. The app keeps up to eight named studies per agent in the project
+session. Repeating a name with different IDs or samples is rejected.
+
+With `show:true`, the installed 3D view shows the limiting pair and a
+translucent preview of the first component. The strip uses green for gap,
+amber for contact and red for overlap. Selecting a sample updates
+`get_state.fitProbe` and records a `fit_sample` action. Rebuilding clears
+the probe. Visibility, selection, camera and source geometry stay unchanged.
 
 ## Camera and annotations
 
@@ -158,9 +191,32 @@ instant zero-rebuild **Before** (`B`), **After**, and translucent CAD-edge
 | `set_focus` | `active=true`, `status` (≤ 80 chars), optional `ids`, `step`, `total`, `focus=false` | Pin the live 3D cursor and status strip (with milestone progress) while editing Python outside MCP; pass `active=false` to clear |
 | `feedback` | optional `prompt` (≤ 80 chars), `ids`, `waitSeconds` (0–60), `ack`, `clearPrompt` | Read mid-run user thumbs-up/down votes and recent viewport actions, acknowledge read IDs, or post a quick thumbs-up/down visual check-in prompt |
 
-Every MCP tool also accepts an optional short `reason` string (≤ 80 chars)
+Each stdio client has a distinct identity, even if two clients report the
+same name. A tool's optional `agent` argument (1–40 characters) or the server's
+`CADKIT_AGENT_NAME` sets a shared, stable identity across invocations. The
+argument takes precedence. The source helper accepts `--agent` and otherwise
+uses the configured name or a short hash of the T3 or Codex thread ID when
+available. `get_state.agent` describes the caller and shared controls.
+`get_state.agents` lists recent callers (60 seconds), active work and the
+chosen presenter. This reports activity rather than open transport connections.
+
+Each agent owns its cursor, focus, prompt and acknowledgements. Feedback and
+build waits leave other commands available. A prompt stays open after its
+wait expires. Replacing or clearing it, taking over or rebuilding cancels
+the pending wait. A note added after the vote marks the vote unread again.
+Pinned focus follows matching component IDs across builds.
+
+Tool activity accepts an optional short `reason` string (≤ 80 chars)
 displayed on the live 3D agent cursor, viewport presence strip, and **Activity**
-popover. **Follow** pauses agent camera moves; **Take over** (`Esc`) pauses
+popover. Activity also records focus milestones and prompts. Click a targeted
+entry to revisit matching components in the current build.
+
+Use the camera beside an agent in **Activity** to follow only that agent.
+Click it again to follow everyone, or turn off **Follow** to stop all agent
+camera moves. Dismissing the presenter turns Follow off. `get_state.agent.follow`
+reports whether CadKit follows the caller. `agent.followAuthor` names the
+chosen presenter, or is null when no single agent is selected. Other agents
+retain their cursors and can post notes. **Take over** (`Esc`) pauses
 view-mutating agent calls for 10 s while keeping read-only queries responsive.
 User thumbs-up/down votes, optional quick notes, recent viewport actions, and
 user-authored 3D annotations are surfaced in `get_state.user`.

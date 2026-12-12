@@ -1,15 +1,19 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { Vector3, type Camera } from "three";
 import type { AgentCursorState } from "./types";
 
 export interface AgentCursorOverlayApi {
-  update(camera: Camera, width: number, height: number): void;
+  update(
+    camera: Camera,
+    width: number,
+    height: number,
+    labels: DOMRect[],
+  ): void;
 }
 
 interface Props {
-  cursor: AgentCursorState | null;
-  hidden: boolean;
-  api: React.RefObject<AgentCursorOverlayApi | null>;
+  cursor: AgentCursorState;
+  apis: Map<string, AgentCursorOverlayApi>;
   onLayout: () => void;
 }
 
@@ -30,6 +34,7 @@ export function AgentCursorOverlay(props: Props) {
     height: number;
     raf: number;
     lastTime: number;
+    labelOffset: number;
   }>({
     current: null,
     target: null,
@@ -39,6 +44,7 @@ export function AgentCursorOverlay(props: Props) {
     height: 0,
     raf: 0,
     lastTime: 0,
+    labelOffset: 0,
   });
 
   const applyTransform = () => {
@@ -57,11 +63,10 @@ export function AgentCursorOverlay(props: Props) {
     const pill = pillRef.current;
     if (pill) {
       const pw = pill.offsetWidth || 160;
-      const ph = pill.offsetHeight || 24;
       const flipLeft = x + 16 + pw > st.width - 12;
-      const flipUp = y + 18 + ph > st.height - 12;
+
       const dx = flipLeft ? -(pw + 12) : 14;
-      const dy = flipUp ? -(ph + 10) : 16;
+      const dy = st.labelOffset;
       pill.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
     }
   };
@@ -96,10 +101,10 @@ export function AgentCursorOverlay(props: Props) {
       st.raf = requestAnimationFrame(tick);
     };
 
-    props.api.current = {
-      update(camera, width, height) {
+    props.apis.set(props.cursor.author, {
+      update(camera, width, height, labels) {
         const el = nodeRef.current;
-        if (!el || !props.cursor || props.hidden || width <= 0 || height <= 0) {
+        if (!el || width <= 0 || height <= 0) {
           stopLoop();
           if (el) el.style.display = "none";
           return;
@@ -121,6 +126,28 @@ export function AgentCursorOverlay(props: Props) {
         st.angleDeg = offscreen
           ? (Math.atan2(py - cy, px - cx) * 180) / Math.PI
           : 0;
+        // Stack nearby labels without moving their pointers off the geometry.
+        const pw = pillRef.current?.offsetWidth || 160;
+        const x = cx + (cx + 16 + pw > width - 12 ? -(pw + 12) : 14);
+        let offset = 16;
+        for (let row = 0; row <= labels.length; row++) {
+          const below = 16 + row * 26;
+          const above = -32 - row * 26;
+          offset = cy + below + 22 <= height - 12 ? below : above;
+          if (cy + offset < MARGIN_TOP) break;
+          if (
+            !labels.some(
+              (r) =>
+                x < r.right &&
+                x + pw > r.left &&
+                cy + offset < r.bottom &&
+                cy + offset + 22 > r.top,
+            )
+          )
+            break;
+        }
+        labels.push(new DOMRect(x, cy + offset, pw, 22));
+        st.labelOffset = offset;
         st.target = [cx, cy];
         if (!st.current || reducedMotion()) {
           st.current = [cx, cy];
@@ -133,25 +160,21 @@ export function AgentCursorOverlay(props: Props) {
           st.raf = requestAnimationFrame(tick);
         }
       },
-    };
+    });
     props.onLayout();
     return () => {
       stopLoop();
-      props.api.current = null;
+      props.apis.delete(props.cursor.author);
     };
-  }, [props.cursor, props.hidden]);
-
-  useEffect(() => {
-    if (!props.cursor) stateRef.current.current = null;
-  }, [props.cursor === null]);
-
-  if (!props.cursor || props.hidden) return null;
+  }, [props.cursor, props.apis]);
 
   return (
     <div
       className="agent-cursor-layer"
       aria-hidden="true"
       data-testid="agent-cursor"
+      data-agent={props.cursor.author}
+      data-agent-color={props.cursor.colorIndex}
     >
       <div
         ref={nodeRef}

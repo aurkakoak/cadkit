@@ -20,7 +20,7 @@ from urllib.parse import quote
 from uuid import uuid4
 
 import numpy as np
-from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+from .inspection import native_distance, probe_fit
 
 from .cli import load_project
 from .export import build, export_render_assets
@@ -362,6 +362,12 @@ class Session:
             self.models, {c["id"]: c for c in self.snapshot["components"]}, ids, plane=plane, mode=mode,
             offset=offset, tolerance=tolerance)}
 
+    def probe_fit(self, revision, ids, travel=None, steps=8):
+        if revision != self.revision:
+            raise ValueError("This request belongs to an older build")
+        self.scene()
+        return {"revision": self.revision, **probe_fit(self.models, self.metadata, ids, travel, steps)}
+
     def measure(self, revision, ids):
         if revision != self.revision:
             raise ValueError(
@@ -376,15 +382,7 @@ class Session:
         native = not any(isinstance(model, Mesh) for model in (a, b))
         points = None
         if native:
-            result = BRepExtrema_DistShapeShape(a.wrapped, b.wrapped)
-            result.Perform()
-            if not result.IsDone() or result.NbSolution() == 0:
-                raise ValueError("OpenCascade could not calculate a distance")
-            minimum = result.Value()
-            points = [
-                list(p.Coord())
-                for p in (result.PointOnShape1(1), result.PointOnShape2(1))
-            ]
+            minimum, points = native_distance(a, b)
         else:
             # Bound the search above the greatest possible separation to avoid a
             # clipped result. Native shapes are tessellated only at this boundary.
@@ -521,7 +519,7 @@ def main():
             try:
                 request = json.loads(line)
                 method = request["method"]
-                if method not in {"scene", "measure", "section_view", "export_part", "export_parts", "export_guide", "mechanical_report", "render_assets"}:
+                if method not in {"scene", "measure", "probe_fit", "section_view", "export_part", "export_parts", "export_guide", "mechanical_report", "render_assets"}:
                     raise ValueError(f"Unknown method: {method}")
                 if method == "scene":
                     # Keep the Python Session's expanded arrays for inspection;

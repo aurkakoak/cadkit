@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { definitions } from "./control-schema.mjs";
@@ -14,10 +15,18 @@ const file = await connectionFile(
   arg("--project", "project:PROJECT"),
 );
 const server = new McpServer({ name: "cadkit", version: "0.2.0" });
-const agentAuthor = () =>
-  normalizeAuthor(
-    process.env.CADKIT_AGENT_NAME || server.server.getClientVersion()?.name,
-  );
+// A stdio server lives for one client connection. Explicit names also
+// identify short-lived CLI invocations and agents sharing one transport.
+const instance = randomUUID();
+function identity(agent) {
+  const explicit = agent || process.env.CADKIT_AGENT_NAME;
+  return explicit
+    ? { author: normalizeAuthor(explicit) }
+    : {
+        author: normalizeAuthor(server.server.getClientVersion()?.name),
+        instance,
+      };
+}
 for (const [name, definition] of Object.entries(definitions)) {
   server.registerTool(
     name,
@@ -27,6 +36,7 @@ for (const [name, definition] of Object.entries(definitions)) {
       annotations: {
         readOnlyHint: [
           "get_state",
+          "wait_for_build",
           "inspect",
           "inspect_connection",
           "mechanical_report",
@@ -38,11 +48,9 @@ for (const [name, definition] of Object.entries(definitions)) {
         openWorldHint: false,
       },
     },
-    async (params) => {
+    async ({ agent, ...params }) => {
       try {
-        const result = await callApp(file, name, params, {
-          author: agentAuthor(),
-        });
+        const result = await callApp(file, name, params, identity(agent));
         if (name === "screenshot")
           return {
             content: [
@@ -74,9 +82,7 @@ server.registerResource(
       {
         uri: uri.href,
         mimeType: "application/json",
-        text: JSON.stringify(
-          await callApp(file, "get_state", {}, { author: agentAuthor() }),
-        ),
+        text: JSON.stringify(await callApp(file, "get_state", {}, identity())),
       },
     ],
   }),
@@ -90,12 +96,7 @@ server.registerResource(
       "First-class Joint, Interface and Fastening definitions, resolved participants, hardware BOM and latest revision-scoped validation. Joint motion metadata is not a solved assembly path.",
   },
   async (uri) => {
-    const state = await callApp(
-      file,
-      "get_state",
-      {},
-      { author: agentAuthor() },
-    );
+    const state = await callApp(file, "get_state", {}, identity());
     return {
       contents: [
         {

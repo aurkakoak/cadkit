@@ -16,7 +16,9 @@ import {
 
 export async function connectionFile(projectDir, reference) {
   const root = path.join(
-    os.tmpdir(),
+    // Linux hosts often give each agent a different (and sometimes very long)
+    // TMPDIR. Keep discovery and Unix sockets in the same private directory.
+    process.platform === "linux" ? "/tmp" : os.tmpdir(),
     `cadkit-${process.getuid?.() ?? os.userInfo().username}`,
   );
   await mkdir(root, { recursive: true, mode: 0o700 });
@@ -54,10 +56,12 @@ export async function callApp(file, method, params = {}, meta = {}) {
           token: config.token,
           method,
           params,
+          ...(meta?.instance ? { instance: meta.instance } : {}),
           ...(meta?.author ? { author: String(meta.author) } : {}),
         }) + "\n",
       ),
     );
+    socket.setEncoding("utf8");
     socket.on("data", (chunk) => {
       body += chunk;
       if (body.length > 32 * 1024 * 1024)
@@ -112,6 +116,7 @@ export async function startBridge(projectDir, reference, execute) {
     socket.setTimeout(300000, () => socket.destroy());
     let body = "",
       handled = false;
+    socket.setEncoding("utf8");
     socket.on("data", async (chunk) => {
       if (handled) return;
       body += chunk;
@@ -129,6 +134,7 @@ export async function startBridge(projectDir, reference, execute) {
           throw new Error("Unauthorized");
         const result = await execute(request.method, request.params, {
           author: request.author,
+          ...(request.instance ? { instance: request.instance } : {}),
         });
         socket.end(JSON.stringify({ result }) + "\n");
       } catch (error) {

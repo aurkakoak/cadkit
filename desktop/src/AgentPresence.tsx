@@ -1,17 +1,69 @@
 import { useEffect, useRef, useState } from "react";
-import { Activity, Bot, ThumbsDown, ThumbsUp, X } from "lucide-react";
-import type {
-  AgentActivityEntry,
-  AgentFocusState,
-  FeedbackPromptState,
-} from "./types";
+import { Activity, Bot, Camera, ThumbsDown, ThumbsUp, X } from "lucide-react";
+import type { AgentActivityEntry, AgentState } from "./types";
 
-export interface AgentPresenceState {
-  id: number;
-  author: string;
-  label: string;
-  detail: string;
-  active: boolean;
+export function livePresence(agents: AgentState[]) {
+  return agents
+    .filter((a) => a.prompt || a.activity || a.focus)
+    .map((agent) => {
+      const { prompt, activity, focus, author } = agent;
+      const step =
+        !prompt && !activity && focus?.step && focus.total
+          ? `${focus.step}/${focus.total}`
+          : null;
+      const label = prompt?.prompt ?? activity?.label ?? focus?.status ?? "";
+      return {
+        agent,
+        author,
+        label,
+        step,
+        active: !!prompt || !activity || activity.phase === "start",
+        detail: prompt ? "" : activity?.detail,
+        anchor: prompt
+          ? prompt.point
+          : activity
+            ? activity.point
+            : (focus?.point ?? null),
+      };
+    });
+}
+
+type Vote = "up" | "down";
+interface FeedbackProps {
+  recentVote: { author: string; vote: Vote } | null;
+  onVote: (agent: AgentState, vote: Vote) => void;
+}
+
+function FeedbackButtons({
+  agent,
+  recentVote,
+  onVote,
+  header = false,
+}: FeedbackProps & { agent: AgentState; header?: boolean }) {
+  return (
+    <div
+      className={`agent-feedback-group${header ? " header" : ""}`}
+      role="group"
+      aria-label={`Feedback for ${agent.author}`}
+    >
+      {(["up", "down"] as const).map((vote) => {
+        const title = `${vote === "up" ? "Approve" : "Reject"} · ${agent.author}`;
+        return (
+          <button
+            key={vote}
+            type="button"
+            className={`feedback-btn ${vote}${recentVote?.author === agent.author && recentVote.vote === vote ? " voted" : ""}`}
+            aria-label={title}
+            title={title}
+            data-testid={`${header ? "header-" : ""}feedback-${vote}`}
+            onClick={() => onVote(agent, vote)}
+          >
+            {vote === "up" ? <ThumbsUp size={13} /> : <ThumbsDown size={13} />}
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 const formatTime = (time: number) =>
@@ -19,31 +71,28 @@ const formatTime = (time: number) =>
 
 export function AgentPresenceBar({
   presence,
-  focus,
-  feedbackPrompt,
   follow,
+  followAuthor,
   hidden,
   recentVote,
-  pendingNoteId,
+  pendingNote,
   onFollow,
   onTakeOver,
   onVote,
   onSubmitNote,
   onDismissNote,
-}: {
-  presence: AgentPresenceState | null;
-  focus: AgentFocusState | null;
-  feedbackPrompt: FeedbackPromptState | null;
+}: FeedbackProps & {
+  presence: ReturnType<typeof livePresence>;
   follow: boolean;
+  followAuthor: string | null;
   hidden: boolean;
-  recentVote: "up" | "down" | null;
-  pendingNoteId: number | null;
-  onFollow: (enabled: boolean) => void;
+  pendingNote?: { id: number; author: string };
+  onFollow: (enabled: boolean, author?: string | null) => void;
   onTakeOver: () => void;
-  onVote: (vote: "up" | "down") => void;
   onSubmitNote: (id: number, note: string) => void;
-  onDismissNote: () => void;
+  onDismissNote: (id: number) => void;
 }) {
+  const pendingNoteId = pendingNote?.id ?? null;
   const [noteText, setNoteText] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -54,80 +103,71 @@ export function AgentPresenceBar({
     }
   }, [pendingNoteId]);
 
-  const showBar = Boolean(feedbackPrompt || presence || focus);
-  if (hidden || (!showBar && pendingNoteId === null)) return null;
-
-  const isPrompt = Boolean(feedbackPrompt);
-  const author =
-    feedbackPrompt?.author ?? presence?.author ?? focus?.author ?? "agent";
-  const label =
-    feedbackPrompt?.prompt ?? presence?.label ?? focus?.status ?? "";
-  const detail = feedbackPrompt ? "" : (presence?.detail ?? "");
-  const isActive = Boolean(
-    feedbackPrompt || presence?.active || (!presence && focus),
-  );
-  const stepText =
-    !feedbackPrompt && !presence && focus?.step != null && focus?.total != null
-      ? `${focus.step}/${focus.total}`
-      : null;
-
+  if (hidden || (!presence.length && pendingNoteId === null)) return null;
   return (
     <div
-      className={`agent-presence-bar${isActive ? " active" : ""}${isPrompt ? " prompted" : ""}`}
+      className="agent-presence-bar"
       role="status"
       aria-live="polite"
       data-testid="agent-presence"
     >
-      {showBar && (
-        <div className="agent-presence-row">
-          <span className="agent-presence-icon" aria-hidden="true">
-            <Bot size={14} />
-          </span>
-          <span className="agent-presence-who">{author}</span>
-          <span className="agent-presence-sep">·</span>
-          <span className="agent-presence-act">{label}</span>
-          {stepText && (
-            <span className="agent-step-pill" data-testid="agent-focus-step">
-              {stepText}
-            </span>
-          )}
-          {detail && <span className="agent-presence-detail">{detail}</span>}
-          <span className="agent-presence-spacer" />
-          <div
-            className="agent-feedback-group"
-            role="group"
-            aria-label="Feedback"
-          >
-            <button
-              type="button"
-              className={`feedback-btn up${recentVote === "up" ? " voted" : ""}`}
-              aria-label="Approve"
-              title="Approve"
-              data-testid="feedback-up"
-              onClick={() => onVote("up")}
-            >
-              <ThumbsUp size={13} />
-            </button>
-            <button
-              type="button"
-              className={`feedback-btn down${recentVote === "down" ? " voted" : ""}`}
-              aria-label="Reject"
-              title="Reject"
-              data-testid="feedback-down"
-              onClick={() => onVote("down")}
-            >
-              <ThumbsDown size={13} />
-            </button>
+      {presence.length > 0 && (
+        <div className="agent-presence-content">
+          <div className="agent-presence-list">
+            {presence.map(({ agent, author, label, step, active, detail }) => (
+              <div
+                key={author}
+                data-agent={author}
+                data-agent-color={agent.colorIndex}
+                className={`agent-presence-row${active ? " active" : ""}${agent.prompt ? " prompted" : ""}`}
+              >
+                <span className="agent-presence-icon" aria-hidden="true">
+                  <Bot size={14} />
+                </span>
+                <span className="agent-presence-who" title={author}>
+                  {author}
+                </span>
+                <span className="agent-presence-sep">·</span>
+                <span className="agent-presence-act" title={label}>
+                  {label}
+                </span>
+                {step && (
+                  <span
+                    className="agent-step-pill"
+                    data-testid="agent-focus-step"
+                  >
+                    {step}
+                  </span>
+                )}
+                {detail && (
+                  <span className="agent-presence-detail" title={detail}>
+                    {detail}
+                  </span>
+                )}
+                <span className="agent-presence-spacer" />
+                <FeedbackButtons
+                  agent={agent}
+                  recentVote={recentVote}
+                  onVote={onVote}
+                />
+              </div>
+            ))}
           </div>
           <button
             type="button"
             className={`agent-follow-pill${follow ? " on" : ""}`}
             aria-pressed={follow}
-            title="Follow agent camera"
+            title={
+              followAuthor
+                ? `Following ${followAuthor} only`
+                : "Follow agent camera"
+            }
             onClick={() => onFollow(!follow)}
           >
             <span className="agent-dot" />
-            Follow
+            <span className="agent-follow-name">
+              {followAuthor ?? "Follow"}
+            </span>
           </button>
           <button
             type="button"
@@ -139,15 +179,18 @@ export function AgentPresenceBar({
           </button>
         </div>
       )}
-      {pendingNoteId !== null && (
+      {pendingNote && (
         <form
           className="feedback-note-bar"
           data-testid="feedback-note-form"
           onSubmit={(event) => {
             event.preventDefault();
-            onSubmitNote(pendingNoteId, noteText);
+            onSubmitNote(pendingNote.id, noteText);
           }}
         >
+          <span className="agent-presence-who" title={pendingNote.author}>
+            {pendingNote.author}
+          </span>
           <input
             ref={inputRef}
             type="text"
@@ -159,7 +202,7 @@ export function AgentPresenceBar({
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.stopPropagation();
-                onDismissNote();
+                onDismissNote(pendingNote.id);
               }
             }}
           />
@@ -170,7 +213,7 @@ export function AgentPresenceBar({
             type="button"
             className="feedback-note-dismiss"
             aria-label="Dismiss note"
-            onClick={onDismissNote}
+            onClick={() => onDismissNote(pendingNote.id)}
           >
             <X size={13} />
           </button>
@@ -182,7 +225,9 @@ export function AgentPresenceBar({
 
 export function AgentHeaderControls({
   seen,
+  agents,
   follow,
+  followAuthor,
   blockedUntil,
   entries,
   open,
@@ -192,18 +237,20 @@ export function AgentHeaderControls({
   onVote,
   onSelectEntry,
   onClearHistory,
-}: {
+  onDismissAgent,
+}: FeedbackProps & {
   seen: boolean;
+  agents: AgentState[];
   follow: boolean;
+  followAuthor: string | null;
   blockedUntil: number;
   entries: AgentActivityEntry[];
   open: boolean;
-  recentVote: "up" | "down" | null;
   onOpenChange: (open: boolean) => void;
-  onFollow: (enabled: boolean) => void;
-  onVote: (vote: "up" | "down") => void;
+  onFollow: (enabled: boolean, author?: string | null) => void;
   onSelectEntry: (entry: AgentActivityEntry) => void;
   onClearHistory: () => void;
+  onDismissAgent: (author: string) => void;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -236,49 +283,51 @@ export function AgentHeaderControls({
 
   return (
     <div className="agent-header-controls" ref={wrapRef}>
-      <div
-        className="agent-feedback-group header"
-        role="group"
-        aria-label="Feedback"
-      >
+      {agents.length === 1 && (
+        <FeedbackButtons
+          agent={agents[0]}
+          header
+          onVote={onVote}
+          recentVote={recentVote}
+        />
+      )}
+      {agents.length > 1 && (
         <button
+          className="agent-roster-toggle"
           type="button"
-          className={`feedback-btn up${recentVote === "up" ? " voted" : ""}`}
-          aria-label="Approve"
-          title="Approve"
-          data-testid="header-feedback-up"
-          onClick={() => onVote("up")}
+          onClick={() => onOpenChange(!open)}
+          title={agents.map((a) => a.author).join(", ")}
+          aria-label={`${agents.length} recent agents`}
+          aria-expanded={open}
         >
-          <ThumbsUp size={13} />
+          <Bot size={14} /> {agents.length}
         </button>
-        <button
-          type="button"
-          className={`feedback-btn down${recentVote === "down" ? " voted" : ""}`}
-          aria-label="Reject"
-          title="Reject"
-          data-testid="header-feedback-down"
-          onClick={() => onVote("down")}
-        >
-          <ThumbsDown size={13} />
-        </button>
-      </div>
+      )}
       <button
         type="button"
         className={`agent-follow-pill${follow ? " on" : ""}${blocked ? " paused" : ""}`}
         aria-pressed={follow}
         aria-label={
-          blocked ? `Agent paused ${blockedSeconds}s` : "Follow agent"
+          blocked
+            ? `Agent paused ${blockedSeconds}s`
+            : followAuthor
+              ? `Following ${followAuthor} only`
+              : "Follow agent"
         }
         title={
           blocked
             ? `Agent paused (${blockedSeconds}s remaining)`
-            : "Follow agent camera"
+            : followAuthor
+              ? `Following ${followAuthor} only`
+              : "Follow agent camera"
         }
         data-testid="agent-follow-toggle"
         onClick={() => onFollow(!follow)}
       >
         <span className="agent-dot" />
-        {blocked ? `Paused ${blockedSeconds}s` : "Follow"}
+        <span className="agent-follow-name">
+          {blocked ? `Paused ${blockedSeconds}s` : (followAuthor ?? "Follow")}
+        </span>
       </button>
       <button
         type="button"
@@ -318,6 +367,63 @@ export function AgentHeaderControls({
               </button>
             </div>
           </div>
+          {agents.length > 0 && (
+            <div className="agent-roster">
+              {agents.map((agent) => (
+                <div
+                  key={agent.author}
+                  className="agent-roster-row"
+                  data-agent-color={agent.colorIndex}
+                >
+                  <span className="agent-presence-who" title={agent.author}>
+                    {agent.author}
+                  </span>
+                  <span className="agent-presence-act">
+                    {agent.prompt?.prompt ??
+                      agent.activity?.label ??
+                      agent.focus?.status ??
+                      "Recent"}
+                  </span>
+                  <span className="agent-presence-spacer" />
+                  <FeedbackButtons
+                    agent={agent}
+                    header
+                    onVote={onVote}
+                    recentVote={recentVote}
+                  />
+                  {(agents.length > 1 || followAuthor) && (
+                    <button
+                      type="button"
+                      className="agent-camera"
+                      aria-pressed={followAuthor === agent.author}
+                      aria-label={`Follow ${agent.author} only`}
+                      title={
+                        followAuthor === agent.author
+                          ? "Follow all agents"
+                          : `Follow ${agent.author} only`
+                      }
+                      onClick={() =>
+                        onFollow(
+                          true,
+                          followAuthor === agent.author ? null : agent.author,
+                        )
+                      }
+                    >
+                      <Camera size={14} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={`Dismiss ${agent.author}`}
+                    title={`Dismiss ${agent.author}`}
+                    onClick={() => onDismissAgent(agent.author)}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="agent-activity-list">
             {ordered.length === 0 ? (
               <div className="agent-activity-empty">No activity</div>

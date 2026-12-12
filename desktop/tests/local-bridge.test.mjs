@@ -73,3 +73,56 @@ test("closing a bridge rejects pending calls without leaking them into another t
   finish({ stale: true });
   assert.deepEqual(await callApp(bridge.file, "get_state"), { current: true });
 });
+
+test(
+  "one-shot MCP commands keep a stable agent across isolated Linux temp directories",
+  { skip: process.platform !== "linux" },
+  async (t) => {
+    const { execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    const dir = await mkdtemp(path.join(os.tmpdir(), "cadkit-cli-"));
+    const bridge = await startBridge(
+      dir,
+      "project",
+      async (method, params, meta) => ({ method, params, meta }),
+    );
+    t.after(async () => {
+      await bridge.close();
+      await rm(dir, { recursive: true, force: true });
+    });
+    const run = async (thread, extra = []) => {
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        [
+          path.resolve("electron/mcp-client.mjs"),
+          "--project-dir",
+          dir,
+          ...extra,
+          "get_state",
+          '{"summary":true}',
+        ],
+        {
+          env: {
+            ...process.env,
+            TMPDIR: dir,
+            T3CODE_THREAD_ID: thread,
+            CADKIT_AGENT_NAME: "",
+          },
+        },
+      );
+      return JSON.parse(stdout);
+    };
+    const first = await run("private-thread-1");
+    assert.deepEqual(first.params, { summary: true });
+    assert.doesNotMatch(first.meta.author, /private-thread/);
+    assert.deepEqual(await run("private-thread-1"), first);
+    assert.notEqual(
+      (await run("private-thread-2")).meta.author,
+      first.meta.author,
+    );
+    assert.equal(
+      (await run("private-thread-1", ["--agent", "Fit"])).meta.author,
+      "Fit",
+    );
+  },
+);

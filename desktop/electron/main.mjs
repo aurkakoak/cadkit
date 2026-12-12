@@ -21,14 +21,14 @@ import {
   describeAction,
   isQuietMethod,
   isReadOnlyMethod,
-  normalizeAuthor,
   resolveActivityTarget,
   summarizeResult,
 } from "./agent-activity.mjs";
+import { AgentSession } from "./agent-session.mjs";
 import { BuildCache } from "./build-cache.mjs";
 import { Renderer } from "./renderer.mjs";
 import { Slicer } from "./slicer.mjs";
-import { argument, resolveRuntime } from "./runtime.mjs";
+import { argument, packagedMcpOptions, resolveRuntime } from "./runtime.mjs";
 import {
   ProjectLibrary,
   normalizeReference,
@@ -67,13 +67,18 @@ function requireSession() {
   assertSession(active);
   return active;
 }
+function isCurrentRevision(session, revision) {
+  return (
+    session === active &&
+    !session.closed &&
+    !!session.snapshot &&
+    session.snapshot.revision === revision &&
+    session.snapshot.source_generation === session.cache.generation
+  );
+}
 function checkRevision(session, revision) {
   assertSession(session);
-  if (
-    !session.snapshot ||
-    session.snapshot.revision !== revision ||
-    session.snapshot.source_generation !== session.cache.generation
-  )
+  if (!isCurrentRevision(session, revision))
     throw new Error("Stale build revision. Read get_state again.");
 }
 function send(event) {
@@ -82,7 +87,11 @@ function send(event) {
 }
 function publish(session, event) {
   if (active !== session || session.closed) return;
-  if (event.type === "status") session.status = event;
+  if (event.type === "status") {
+    session.status = event;
+    if (event.phase === "error")
+      for (const check of session.buildWaiters) check();
+  }
   send({ ...event, sessionId: session.sessionId });
 }
 function rejectControls(message, session) {
@@ -128,15 +137,51 @@ ipcMain.on("cadkit:control-result", (event, response) => {
   } else if (response.error) pending.reject(new Error(String(response.error)));
   else pending.resolve(response.result);
 });
-function dispatch(session, method, params, meta = {}) {
-  const result = session.commandQueue.then(async () => {
+// A successful worker build can precede the viewport by several seconds.
+// Wake readers only after the matching activation has actually rendered.
+function waitForBuild(session, { afterRevision, waitSeconds }) {
+  return new Promise((resolve) => {
+    const check = (timedOut = false) => {
+      const { snapshot, status, target, runtime } = session;
+      const revision = snapshot?.revision ?? null;
+      const ready =
+        status.phase === "ready" &&
+        revision !== null &&
+        revision !== afterRevision &&
+        revision === session.displayedRevision &&
+        snapshot.source_generation === session.cache.generation;
+      if (!ready && !session.closed && status.phase !== "error" && !timedOut)
+        return;
+      clearTimeout(timer);
+      session.buildWaiters.delete(check);
+      resolve({
+        ready,
+        timedOut: !ready && timedOut,
+        status,
+        revision,
+        projectDir: target.projectDir,
+        reference: target.reference,
+        python: runtime.python,
+      });
+    };
+    const timer = setTimeout(() => check(true), waitSeconds * 1000);
+    session.buildWaiters.add(check);
+    check();
+  });
+}
+function dispatch(session, method, params, meta) {
+  const run = async () => {
     assertSession(session);
     const result = await executeTool(session, method, params, meta);
     assertSession(session);
     if (params?.revision && method !== "set_variants")
       checkRevision(session, params.revision);
     return result;
-  });
+  };
+  // Waiting for a vote must never hold the model queue, including against
+  // another call from the same client to clear its prompt.
+  if (method === "feedback" || method === "wait_for_build") return run();
+  const result = session.commandQueue.then(run);
   session.commandQueue = result.catch(() => {});
   return result;
 }
@@ -155,111 +200,71 @@ function recordUserAction(session, action) {
   }
 }
 
-function resolveFeedbackWaiter(session, value) {
-  const waiter = session?.feedbackWaiter;
-  if (!waiter) return;
-  session.feedbackWaiter = null;
-  clearTimeout(waiter.timer);
-  waiter.resolve(value);
-}
-
-function unreadFeedback(session) {
-  return session.userFeedback.filter((item) => item.id > session.feedbackAckId);
-}
-
-async function executeTool(session, method, raw, meta = {}) {
+async function executeTool(session, method, raw, meta) {
   assertSession(session);
-  const { snapshot, current, status, mechanicalReport, slicer } = session;
-  const { projectDir, reference } = session.target;
-  const author = normalizeAuthor(meta.author);
+  const { snapshot, agents } = session;
   const now = Date.now();
-  if (now < session.agentBlockedUntil && !isReadOnlyMethod(method, raw)) {
-    const secs = Math.max(
-      1,
-      Math.ceil((session.agentBlockedUntil - now) / 1000),
-    );
+  if (meta && now < agents.blockedUntil && !isReadOnlyMethod(method, raw)) {
+    const secs = Math.max(1, Math.ceil((agents.blockedUntil - now) / 1000));
     throw new Error(`User took over; retry in ${secs}s.`);
   }
   if (
     !snapshot &&
+    !(method === "get_state" && (raw?.summary || raw?.query)) &&
     ![
+      "wait_for_build",
       "slicer_settings",
       "slice_status",
       "cancel_slice",
       "open_in_slicer",
     ].includes(method)
   )
-    throw new Error("Build a project first");
-  const { reason, ...params } = validateCommand(method, raw);
+    throw new Error(`Build a project first: ${session.status.message}`);
+  const { reason, agent, ...params } = validateCommand(method, raw);
   if (params.revision) checkRevision(session, params.revision);
-  const quiet = isQuietMethod(method);
-  const activityId = ++session.agentSeq;
+  // Renderer-initiated measurement, checks and slicer actions are user work.
+  if (!meta) return runTool(session, method, params);
+  const client = agents.touch(agent ? { author: agent } : meta);
+  const author = client.author;
+  if (
+    method === "feedback" ||
+    method === "set_focus" ||
+    isQuietMethod(method) ||
+    now < agents.blockedUntil
+  )
+    return runTool(session, method, params, client);
+  const id = ++agents.activityId;
   const label = describeAction(method, params, reason);
-  let target = quiet
-    ? { targetIds: [], point: null }
-    : resolveActivityTarget(snapshot, method, params);
-  if (quiet) {
-    publish(session, {
-      type: "agent-seen",
-      author,
-      time: Date.now(),
-    });
-  } else {
-    publish(session, {
-      type: "agent-activity",
-      id: activityId,
-      phase: "start",
+  const report = (phase, detail = "", result = null) => {
+    agents.activity(client, {
+      id,
+      phase,
       author,
       method,
       label,
-      detail: "",
-      targetIds: target.targetIds,
-      point: target.point,
+      detail,
       time: Date.now(),
+      ...resolveActivityTarget(session.snapshot, method, params, result),
     });
-  }
+  };
+  report("start");
   try {
-    const result = await runTool(session, method, params, author);
-    if (!quiet) {
-      const nextSnapshot = session.snapshot ?? snapshot;
-      target = resolveActivityTarget(nextSnapshot, method, params, result);
-      publish(session, {
-        type: "agent-activity",
-        id: activityId,
-        phase: "done",
-        author,
-        method,
-        label,
-        detail: summarizeResult(method, result),
-        targetIds: target.targetIds,
-        point: target.point,
-        time: Date.now(),
-      });
-    }
+    const result = await runTool(session, method, params, client);
+    report("done", summarizeResult(method, result), result);
     return result;
   } catch (error) {
-    if (!quiet) {
-      publish(session, {
-        type: "agent-activity",
-        id: activityId,
-        phase: "error",
-        author,
-        method,
-        label,
-        detail: String(error?.message ?? error),
-        targetIds: target.targetIds,
-        point: target.point,
-        time: Date.now(),
-      });
-    }
+    report("error", String(error?.message ?? error));
     throw error;
   }
 }
 
-async function runTool(session, method, params, author = "agent") {
+async function runTool(session, method, params, client) {
+  const { agents } = session;
+  const author = client?.author;
   assertSession(session);
   const { snapshot, current, status, mechanicalReport, slicer } = session;
   const { projectDir, reference } = session.target;
+  if (method === "wait_for_build") return waitForBuild(session, params);
   if (method === "set_variants") {
     const next = await setVariants(session, params.selection);
     return {
@@ -268,15 +273,29 @@ async function runTool(session, method, params, author = "agent") {
       cached: next.cached,
     };
   }
+  if (
+    (method === "set_focus" && params.active) ||
+    (method === "feedback" && params.prompt)
+  ) {
+    // Validate the complete request before replacing a working focus or prompt.
+    const ids = new Set(params.ids);
+    const visit = (node) => {
+      ids.delete(node.id);
+      if (ids.size) node.children?.forEach(visit);
+    };
+    if (ids.size) visit(snapshot.tree);
+    if (ids.size)
+      throw new Error(`Unknown component or assembly: ${[...ids][0]}`);
+  }
   if (method === "set_focus") {
     if (params.active === false) {
-      session.agentFocus = null;
-      publish(session, { type: "agent-focus", focus: null });
+      agents.setFocus(client, null);
       return { active: false, focus: null };
     }
     const target = resolveActivityTarget(snapshot, "set_focus", params);
     const nextFocus = {
       author,
+      ids: params.ids ?? [],
       status: params.status,
       targetIds: target.targetIds,
       point: target.point,
@@ -284,10 +303,9 @@ async function runTool(session, method, params, author = "agent") {
       total: params.total ?? null,
       updatedAt: Date.now(),
     };
-    session.agentFocus = nextFocus;
-    publish(session, { type: "agent-focus", focus: nextFocus });
+    agents.setFocus(client, nextFocus);
     let focusApplied = false;
-    if (params.focus && target.targetIds.length && session.agentFollow) {
+    if (params.focus && target.targetIds.length && agents.follows(client)) {
       await control(session, "focus_ids", { ids: target.targetIds });
       focusApplied = true;
     }
@@ -295,84 +313,72 @@ async function runTool(session, method, params, author = "agent") {
       active: true,
       focus: nextFocus,
       focusApplied,
-      followDisabled: Boolean(params.focus && !session.agentFollow),
+      followDisabled: Boolean(params.focus && !agents.follows(client)),
     };
   }
   if (method === "feedback") {
-    if (params.ack !== undefined) {
-      session.feedbackAckId = Math.max(session.feedbackAckId, params.ack);
-    }
-    if (params.clearPrompt) {
-      session.feedbackPrompt = null;
-      resolveFeedbackWaiter(session, null);
-      publish(session, { type: "feedback-prompt", prompt: null });
-    }
-    if (params.prompt) {
-      const target = resolveActivityTarget(snapshot, "feedback", params);
-      const nextPrompt = {
-        id: ++session.feedbackSeq,
-        author,
-        prompt: params.prompt,
-        targetIds: target.targetIds,
-        point: target.point,
-        createdAt: Date.now(),
-      };
-      resolveFeedbackWaiter(session, null);
-      session.feedbackPrompt = nextPrompt;
-      publish(session, { type: "feedback-prompt", prompt: nextPrompt });
-      if (params.waitSeconds > 0) {
-        const response = await new Promise((resolve) => {
-          const timer = setTimeout(
-            () => {
-              if (session.feedbackWaiter?.promptId === nextPrompt.id) {
-                session.feedbackWaiter = null;
-              }
-              resolve(null);
-            },
-            Math.round(params.waitSeconds * 1000),
-          );
-          session.feedbackWaiter = {
-            promptId: nextPrompt.id,
-            resolve,
-            timer,
-          };
-        });
-        assertSession(session);
-        if (response) {
-          session.feedbackAckId = Math.max(session.feedbackAckId, response.id);
-          return {
-            responded: true,
-            response,
-            unread: unreadFeedback(session),
-            recentActions: session.userActions.slice(-20),
-          };
-        }
-        return {
-          responded: false,
-          timedOut: true,
-          prompt: session.feedbackPrompt,
-          unread: unreadFeedback(session),
-          recentActions: session.userActions.slice(-20),
-        };
-      }
-      return {
-        prompted: true,
-        prompt: nextPrompt,
-        unread: unreadFeedback(session),
-        recentActions: session.userActions.slice(-20),
-      };
-    }
+    const result = await agents.feedback(client, params, snapshot);
     return {
-      unread: unreadFeedback(session),
-      recent: session.userFeedback.slice(-10),
-      prompt: session.feedbackPrompt,
+      ...result,
+      unread: agents.unread(client),
       recentActions: session.userActions.slice(-20),
     };
   }
   if (method === "get_state") {
-    const ui = await control(session, "get_state");
-    if (!snapshot || ui.revision !== snapshot.revision)
+    const compact = params.summary || params.query;
+    const ui = snapshot ? await control(session, "get_state") : {};
+    if (
+      snapshot &&
+      (ui.revision !== snapshot.revision || snapshot !== session.snapshot)
+    )
       throw new Error("View is rebuilding; retry get_state");
+    const common = {
+      status: session.status,
+      projectDir,
+      reference,
+      revision: snapshot?.revision ?? null,
+      agent: {
+        author,
+        follow: agents.follows(client),
+        followAuthor: agents.followAuthor,
+        blockedUntil:
+          agents.blockedUntil > Date.now() ? agents.blockedUntil : 0,
+        focus: client.focus,
+        feedbackPrompt: client.prompt,
+      },
+      agents: agents.roster,
+      user: {
+        unreadFeedback: agents.unread(client),
+        recentFeedback: agents.votes
+          .filter((v) => v.author === author)
+          .slice(-10),
+        recentActions: session.userActions.slice(-20),
+        userAnnotations: (ui.annotations ?? []).filter(
+          (a) => a.author === "user",
+        ),
+      },
+    };
+    if (compact) {
+      const summary = {
+        ...common,
+        python: session.runtime.python,
+        selected: ui.selected ?? [],
+        selectedPart: ui.selectedPart?.name ?? null,
+        selectedConnection: ui.selectedConnection ?? null,
+      };
+      if (!params.query) return summary;
+      const query = params.query.toLowerCase();
+      const matches = (snapshot?.components ?? []).filter(
+        (c) =>
+          c.id.toLowerCase().includes(query) ||
+          c.part?.toLowerCase().includes(query),
+      );
+      return {
+        ...summary,
+        matchCount: matches.length,
+        components: matches.slice(0, 100).map(({ id, part }) => ({ id, part })),
+      };
+    }
     return {
       ...ui,
       project: snapshot.project,
@@ -382,26 +388,7 @@ async function runTool(session, method, params, author = "agent") {
       guides: snapshot.guides ?? [],
       performance: snapshot.performance,
       mechanicalReport,
-      status,
-      projectDir,
-      reference,
-      agent: {
-        follow: session.agentFollow,
-        blockedUntil:
-          session.agentBlockedUntil > Date.now()
-            ? session.agentBlockedUntil
-            : 0,
-        focus: session.agentFocus,
-        feedbackPrompt: session.feedbackPrompt,
-      },
-      user: {
-        unreadFeedback: unreadFeedback(session),
-        recentFeedback: session.userFeedback.slice(-10),
-        recentActions: session.userActions.slice(-20),
-        userAnnotations: (ui.annotations ?? []).filter(
-          (a) => a.author === "user",
-        ),
-      },
+      ...common,
     };
   }
   if (method === "mechanical_report") {
@@ -452,6 +439,17 @@ async function runTool(session, method, params, author = "agent") {
             ? "incomplete"
             : "pass",
     };
+  }
+  if (method === "probe_fit") {
+    const { show, track, ...request } = params;
+    const result = await current.call("probe_fit", request);
+    checkRevision(session, params.revision);
+    if (track) agents.trackProbe(client, track, result);
+    if (show) {
+      if (agents.blockedUntil > Date.now()) throw new Error("User took over");
+      await control(session, "show_fit_probe", { ...result, author });
+    }
+    return result;
   }
   if (method === "section_view") {
     const ui = await control(session, "get_state");
@@ -519,13 +517,13 @@ async function runTool(session, method, params, author = "agent") {
   }
   if (
     method === "camera" &&
-    !session.agentFollow &&
+    !agents.follows(client) &&
     !isReadOnlyMethod("camera", params)
   ) {
     const ui = await control(session, "get_state");
     return { ...ui, cameraApplied: false, followDisabled: true };
   }
-  if (method === "present_review" && !session.agentFollow && params.focus) {
+  if (method === "present_review" && !agents.follows(client) && params.focus) {
     const ui = await control(session, method, {
       ...params,
       focus: false,
@@ -536,7 +534,11 @@ async function runTool(session, method, params, author = "agent") {
   if (method === "present_review" || method === "annotate") {
     return control(session, method, { ...params, author });
   }
-  if (method === "select_connection" && !session.agentFollow && params.focus) {
+  if (
+    method === "select_connection" &&
+    !agents.follows(client) &&
+    params.focus
+  ) {
     const ui = await control(session, method, { ...params, focus: false });
     return { ...ui, focusApplied: false, followDisabled: true };
   }
@@ -783,6 +785,7 @@ function createBuildCache(session) {
         performance: { ...entry.scene.performance },
       };
       session.snapshot = next;
+      session.agents.reset(next);
       session.selection = { ...(next.project.variant_selection ?? {}) };
       saveVariants(session);
       session.mechanicalReport = null;
@@ -907,7 +910,8 @@ async function stopSession(session = active) {
   session.closed = true;
   session.queued = false;
   clearTimeout(session.debounce);
-  resolveFeedbackWaiter(session, null);
+  session.agents.close();
+  for (const check of session.buildWaiters) check();
   rejectControls("Project session changed", session);
   session.cache?.close();
   session.slicer?.close();
@@ -997,16 +1001,9 @@ async function activate(value) {
     queued: false,
     closed: false,
     commandQueue: Promise.resolve(),
-    agentFollow: true,
-    agentBlockedUntil: 0,
-    agentSeq: 0,
-    agentFocus: null,
-    feedbackPrompt: null,
-    feedbackSeq: 0,
-    feedbackAckId: 0,
-    userFeedback: [],
+    buildWaiters: new Set(),
+    agents: new AgentSession((event) => publish(session, event)),
     userActions: [],
-    feedbackWaiter: null,
     watcher: undefined,
     bridge: undefined,
     slicer: undefined,
@@ -1172,32 +1169,20 @@ handle("cadkit:choose-project", async () => {
 });
 handle("cadkit:open-project", (target) => transition(() => activate(target)));
 handle("cadkit:close-project", () => transition(closeProject));
-handle("cadkit:agent-follow", (enabled) => {
-  const session = requireSession();
-  session.agentFollow = Boolean(enabled);
-  const state = {
-    follow: session.agentFollow,
-    blockedUntil: session.agentBlockedUntil,
-  };
-  publish(session, { type: "agent-control", ...state });
-  return state;
-});
+handle("cadkit:agent-follow", (enabled, author) =>
+  requireSession().agents.setFollow(enabled, author),
+);
 handle("cadkit:agent-take-over", () => {
   const session = requireSession();
-  session.agentFollow = false;
-  session.agentBlockedUntil = Date.now() + AGENT_TAKE_OVER_MS;
-  session.agentFocus = null;
-  session.feedbackPrompt = null;
-  resolveFeedbackWaiter(session, null);
+  session.agents.blockedUntil = Date.now() + AGENT_TAKE_OVER_MS;
+  session.agents.reset();
   recordUserAction(session, { type: "take_over" });
-  const state = {
-    follow: session.agentFollow,
-    blockedUntil: session.agentBlockedUntil,
-  };
-  publish(session, { type: "agent-focus", focus: null });
-  publish(session, { type: "feedback-prompt", prompt: null });
-  publish(session, { type: "agent-control", ...state });
-  return state;
+  return session.agents.setFollow(false);
+});
+handle("cadkit:agent-dismiss", (author) => {
+  const session = requireSession();
+  session.agents.dismiss(author);
+  recordUserAction(session, { type: "dismiss_agent", author });
 });
 handle("cadkit:user-feedback", (payload) => {
   const session = requireSession();
@@ -1211,14 +1196,12 @@ handle("cadkit:user-feedback", (payload) => {
   const targetIds = Array.isArray(payload.targetIds)
     ? payload.targetIds.filter((id) => typeof id === "string").slice(0, 50)
     : [];
-  const prompt = session.feedbackPrompt;
-  const entry = {
-    id: ++session.feedbackSeq,
+  const entry = session.agents.vote({
+    author: payload.author,
+    promptId: payload.promptId,
     vote,
     note,
-    targetIds: targetIds.length
-      ? targetIds
-      : (prompt?.targetIds ?? session.agentFocus?.targetIds ?? []),
+    targetIds,
     connection:
       payload.connection && typeof payload.connection === "object"
         ? {
@@ -1230,34 +1213,23 @@ handle("cadkit:user-feedback", (payload) => {
       typeof payload.revision === "string"
         ? payload.revision
         : (session.snapshot?.revision ?? null),
-    promptId: prompt?.id ?? null,
-    promptText: prompt?.prompt ?? null,
-    focusStatus: session.agentFocus?.status ?? null,
-    time: Date.now(),
-  };
-  session.userFeedback.push(entry);
-  if (session.userFeedback.length > 50) {
-    session.userFeedback.splice(0, session.userFeedback.length - 50);
-  }
+  });
   recordUserAction(session, {
     type: "feedback",
+    author: entry.author,
     vote,
     note,
     targetIds: entry.targetIds,
   });
-  if (prompt) {
-    session.feedbackPrompt = null;
-    publish(session, { type: "feedback-prompt", prompt: null });
-  }
-  resolveFeedbackWaiter(session, entry);
   publish(session, { type: "user-feedback", entry });
   return entry;
 });
 handle("cadkit:user-feedback-note", ({ id, note } = {}) => {
   const session = requireSession();
-  const item = session.userFeedback.find((entry) => entry.id === id);
+  const item = session.agents.votes.find((entry) => entry.id === id);
   if (!item) return null;
   const clean = typeof note === "string" ? note.trim().slice(0, 500) : "";
+  if (item.note !== clean) item.acknowledged = false;
   item.note = clean;
   publish(session, { type: "user-feedback", entry: item });
   return item;
@@ -1305,12 +1277,22 @@ handle("cadkit:save-project-preview", async (params) => {
     (params.manual !== undefined && typeof params.manual !== "boolean")
   )
     throw new Error("Invalid project preview request");
-  checkRevision(session, params.revision);
-  if (session.status.phase !== "ready")
-    throw new Error("A successful current build is required for a preview");
+  // Automatic thumbnails race edits and are superseded by the next build.
+  // Still surface stale captures when the user explicitly asks to save one.
+  const canSave = () => {
+    if (
+      session.status.phase === "ready" &&
+      isCurrentRevision(session, params.revision)
+    )
+      return true;
+    if (params.manual)
+      throw new Error("The project changed during preview capture");
+    return false;
+  };
+  if (!canSave()) return;
   const ui = await control(session, "get_state");
-  checkRevision(session, params.revision);
-  if (ui.revision !== params.revision || session.status.phase !== "ready")
+  if (!canSave()) return;
+  if (ui.revision !== params.revision)
     throw new Error("The viewport is not ready for this revision");
   const rect = ui.viewport;
   if (
@@ -1328,9 +1310,7 @@ handle("cadkit:save-project-preview", async (params) => {
     width: Math.floor(rect.width),
     height: Math.floor(rect.height),
   });
-  checkRevision(session, params.revision);
-  if (session.status.phase !== "ready")
-    throw new Error("The project changed during preview capture");
+  if (!canSave()) return;
   if (image.isEmpty())
     throw new Error("Viewport preview could not be captured");
   if (image.getSize().width > 640) image = image.resize({ width: 640 });
@@ -1349,14 +1329,15 @@ handle("cadkit:load", async () => {
       reference: null,
       launcher: await launcherState(),
     };
-  const scene =
-    session.snapshot ?? (await (session.building ?? rebuild(session)));
+  if (!session.snapshot) await (session.building ?? rebuild(session));
   assertSession(session);
   const launcher = await launcherState();
   assertSession(session);
   return {
-    scene,
+    scene: session.snapshot,
     status: session.status,
+    agents: session.agents.roster,
+    agentControl: session.agents.control,
     projectDir: session.target.projectDir,
     reference: session.target.reference,
     launcher,
@@ -1383,6 +1364,8 @@ handle("cadkit:viewport-ready", ({ revision, ...metrics }) => {
   ];
   if (keys.some((key) => !Number.isFinite(metrics[key]) || metrics[key] < 0))
     throw new Error("Invalid viewport timings");
+  session.displayedRevision = revision;
+  for (const check of session.buildWaiters) check();
   session.snapshot.performance = {
     ...session.snapshot.performance,
     ...Object.fromEntries(keys.map((key) => [key, metrics[key]])),
@@ -1455,18 +1438,21 @@ handle("cadkit:mcp-config", () => {
     JSON.stringify(
       {
         mcpServers: {
-          cadkit: {
-            command: app.isPackaged
-              ? process.execPath
-              : (process.env.npm_node_execpath ?? "node"),
-            args: [
-              app.isPackaged ? "--mcp" : path.join(desktop, "electron/mcp.mjs"),
-              "--project-dir",
-              session.target.projectDir,
-              "--project",
-              session.target.reference,
-            ],
-          },
+          cadkit: app.isPackaged
+            ? {
+                command: process.execPath,
+                ...packagedMcpOptions(session.target),
+              }
+            : {
+                command: process.env.npm_node_execpath ?? "node",
+                args: [
+                  path.join(desktop, "electron/mcp.mjs"),
+                  "--project-dir",
+                  session.target.projectDir,
+                  "--project",
+                  session.target.reference,
+                ],
+              },
         },
       },
       null,

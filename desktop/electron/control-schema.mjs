@@ -22,6 +22,15 @@ const clipPlane = z.object({
   offset: z.number().finite().optional(),
   flip: z.boolean().optional(),
 });
+const agent = z
+  .string()
+  .trim()
+  .min(1)
+  .max(40)
+  .optional()
+  .describe(
+    "Stable, distinct short name for this agent when sharing a client. Use the same name on every call, including feedback and focus cleanup.",
+  );
 const reason = z
   .string()
   .trim()
@@ -125,7 +134,7 @@ const rawDefinitions = {
   },
   set_focus: {
     description:
-      "Pin the live agent cursor and status strip while working outside MCP (for example editing Python source). Supply active=false to clear, or status (<=80 chars) with optional component/assembly ids, 1-based step and total milestone counts, and focus=true to frame targets when Follow is on. Does not modify model geometry.",
+      "Pin your own live agent cursor and status strip while working outside MCP (for example editing Python source). Supply active=false to clear your own focus, or status (<=80 chars) with optional component/assembly ids, 1-based step and total milestone counts, and focus=true to frame targets when Follow is on. Does not modify model geometry.",
     schema: z
       .object({
         active: z.boolean().default(true),
@@ -152,7 +161,7 @@ const rawDefinitions = {
   },
   feedback: {
     description:
-      "Read mid-run user thumbs-up/down feedback and recent viewport actions, acknowledge read feedback IDs, or post a quick thumbs-up/down check-in prompt in the viewport bar. Omit arguments to read unread feedback and recent user actions. Use prompt (<=80 chars) with optional target ids for fast visual sign-off; waitSeconds (0..60) optionally waits for an immediate thumbs-up/down click before returning. Keep complex design trade-offs in chat.",
+      "Read your own mid-run user thumbs-up/down feedback and recent viewport actions, acknowledge read feedback IDs, or post a quick thumbs-up/down check-in prompt in the viewport bar. Omit arguments to read unread feedback and recent user actions. Use prompt (<=80 chars) with optional target ids for fast visual sign-off; waitSeconds (0..60) optionally waits for an immediate thumbs-up/down click before returning. Keep complex design trade-offs in chat.",
     schema: z.object({
       prompt: z.string().trim().min(1).max(80).optional(),
       ids: ids.optional(),
@@ -199,10 +208,21 @@ const rawDefinitions = {
       previewProgress: z.number().finite().min(0).max(1).optional(),
     }),
   },
+  wait_for_build: {
+    description:
+      "Wait for a successful build displayed in the viewport. Pass afterRevision from before editing to require a different revision. Returns ready=false on build failure or timeout, even when old geometry remains. Does not block other agents.",
+    schema: z.object({
+      afterRevision: z.string().min(1).optional(),
+      waitSeconds: z.number().min(0).max(45).default(30),
+    }),
+  },
   get_state: {
     description:
-      "Read the live UI: project, Parts, assembly tree, component IDs, first-class joints/interfaces/fastenings and hardware BOM (mechanics), selected connection/Part/objects, hardware display/assembly preview, validation, visibility, highlights, measurement, camera and annotations. Geometry is in world millimetres; no triangle payload.",
-    schema: z.object({}),
+      "Use summary=true for a compact connection, selection and agent check or query to find component IDs by path or Part. Otherwise read the live UI: project, Parts, assembly tree, component IDs, first-class joints/interfaces/fastenings and hardware BOM (mechanics), selected connection/Part/objects, hardware display/assembly preview, validation, visibility, highlights, measurement, camera and annotations. Geometry is in world millimetres; no triangle payload.",
+    schema: z.object({
+      summary: z.boolean().optional(),
+      query: z.string().trim().min(1).max(200).optional(),
+    }),
   },
   inspect: {
     description:
@@ -257,6 +277,30 @@ const rawDefinitions = {
         })
         .optional(),
     }),
+  },
+  probe_fit: {
+    description:
+      "Test one native component against 1–16 obstacles (ids[0] moves, other IDs fixed). Distinguish gap, contact and raw solid overlap including permitted fits. Optionally sample a straight travel vector in world mm at steps+1 positions starting installed (64 pair samples max). Discrete samples cannot prove a clear path. Envelope geometry cannot verify physical fit. show=true opens an interactive ghost preview at the worst sample without changing geometry or selection.",
+    schema: z.object({
+      revision,
+      ids: ids.min(2).max(17),
+      track: z
+        .string()
+        .trim()
+        .min(1)
+        .max(48)
+        .optional()
+        .describe(
+          "Pin this agent's first result by name. Repeat the same IDs and offsets after a rebuild for per-pair before readings. Check baselineRevision. Stores the last eight studies in this project session.",
+        ),
+      travel: vector.optional(),
+      steps: z.number().int().min(1).max(20).default(8),
+      show: z.boolean().default(false),
+    }),
+  },
+  clear_fit_probe: {
+    description: "Close the shared fit preview without changing the model.",
+    schema: z.object({}),
   },
   measure: {
     description:
@@ -367,7 +411,7 @@ const rawDefinitions = {
 export const definitions = Object.fromEntries(
   Object.entries(rawDefinitions).map(([name, def]) => [
     name,
-    { ...def, schema: def.schema.extend({ reason }) },
+    { ...def, schema: def.schema.extend({ reason, agent }) },
   ]),
 );
 

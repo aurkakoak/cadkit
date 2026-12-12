@@ -32,7 +32,10 @@ a configuration of this form:
   "mcpServers": {
     "cadkit": {
       "command": "/home/alex/.local/share/cadkit/cadkit-desktop",
+      "env": { "ELECTRON_RUN_AS_NODE": "" },
       "args": [
+        "--ozone-platform=headless",
+        "--disable-gpu",
         "--mcp",
         "--project-dir", "/home/alex/enclosure",
         "--project", "project:PROJECT"
@@ -64,6 +67,38 @@ status and `revision` identify the active model. The agent can then use
 If the server says the app is not running, compare the configured directory
 and project reference with the open app. If the model is rebuilding or failed,
 resolve that status before exporting or evaluating an edit.
+
+## Work with multiple agents
+
+Each MCP connection gets a name and a separate cursor. If several agents use
+one connection, give each a distinct `agent` name on every tool call. Agents
+with the same explicit name share focus and feedback. For a source checkout,
+the bundled Node client can reuse a name across commands without starting
+Python or changing the project environment.
+
+```sh
+node /path/to/cadkit/desktop/electron/mcp-client.mjs \
+  --project-dir /home/alex/enclosure --project project:PROJECT \
+  --agent Mount get_state '{"query":"bracket"}'
+```
+
+**Activity** shows recent agents. Use the thumb buttons beside a name to
+respond to that agent. Dismiss a stale entry to clear just its cursor and
+prompt. The agent can appear again on its next call.
+
+To follow one presenter, open **Activity** and click the camera beside the
+agent's name. Other agents can still inspect, annotate and ask for feedback.
+Click the same camera again to follow everyone. Turn **Follow** off to keep
+control of the camera yourself. Dismissing the presenter turns Follow off.
+**Take over** clears agent cursors and prompts and pauses view changes for ten
+seconds. You can still inspect the model and agents can still read it.
+
+For a fit review, ask an agent to probe a component against named obstacles
+and show the results. Select a position in the colored strip to see the
+proposed offset and the limiting gap, contact or overlap. The agent can read
+your selected position. The model stays installed throughout the review.
+Ask the agent to track the probe by name to compare the same clearances
+before and after editing.
 
 ## Give the agent a bounded modelling task
 
