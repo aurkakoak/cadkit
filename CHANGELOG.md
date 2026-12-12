@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.15.0](https://github.com/aurkakoak/cadkit/compare/v0.14.0...v0.15.0) (2026-12-12)
+
+
+### Features
+
+* model heat-set pilots, compare entry fits and print calibration strips ([#12](https://github.com/aurkakoak/cadkit/issues/12)) ([f76ed20](https://github.com/aurkakoak/cadkit/commit/f76ed20facc05b9be0063c45b6bace607300738c))
+
+
+### Bug Fixes
+
+* stabilize cylindrical inspection, fit previews and cached design comparisons ([#10](https://github.com/aurkakoak/cadkit/issues/10)) ([37b92ee](https://github.com/aurkakoak/cadkit/commit/37b92ee908162b144ea26a3b33087b5731c1f248))
+
 ## [0.14.0](https://github.com/aurkakoak/cadkit/compare/v0.11.0...v0.14.0) (2026-12-12)
 
 
