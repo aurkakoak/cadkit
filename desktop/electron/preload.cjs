@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld("cadkit", {
   viewportReady: (metrics) =>
     ipcRenderer.invoke("cadkit:viewport-ready", metrics),
   rebuild: () => ipcRenderer.invoke("cadkit:rebuild"),
+  design: (method, params) =>
+    ipcRenderer.invoke("cadkit:design", method, params),
   measure: (params) => ipcRenderer.invoke("cadkit:measure", params),
   mechanicalReport: (params) =>
     ipcRenderer.invoke("cadkit:mechanical-report", params),

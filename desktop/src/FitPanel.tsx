@@ -1,3 +1,5 @@
+import { useState } from "react";
+import type { Rule } from "./types";
 import { X } from "lucide-react";
 import {
   Box3,
@@ -26,10 +28,14 @@ function reading(pair: FitReading) {
 export function FitPanel({
   probe,
   onSample,
+  onSave,
 }: {
+  onSave: (rule: Rule) => Promise<void>;
   probe: FitProbe;
   onSample: (index: number | null) => void;
 }) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
   const sample = probe.samples[probe.index];
   const pair = sample.pairs[0];
   const moving = probe.samples.length > 1;
@@ -108,6 +114,61 @@ export function FitPanel({
           </button>
         )}
       </div>
+      {!saving ? (
+        <button className="quiet-button" onClick={() => setSaving(true)}>
+          Save check
+        </button>
+      ) : (
+        <form
+          className="review-fields"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const form = new FormData(e.currentTarget);
+            try {
+              await onSave({
+                name: String(form.get("name")),
+                ids: probe.ids,
+                metric: "min_gap",
+                limit: Number(form.get("limit")),
+                ...(moving
+                  ? {
+                      travel: probe.samples.at(-1)!.offset,
+                      steps: probe.samples.length - 1,
+                    }
+                  : {}),
+              });
+              setSaving(false);
+              setError("");
+            } catch (err) {
+              setError(String(err));
+            }
+          }}
+        >
+          <input
+            name="name"
+            required
+            maxLength={80}
+            placeholder="Name"
+            aria-label="Requirement name"
+            defaultValue={probe.track}
+          />
+          ≥{" "}
+          <input
+            type="number"
+            name="limit"
+            min={0}
+            step="any"
+            required
+            aria-label="Minimum gap"
+            defaultValue={Number(
+              probe.samples[probe.worst].pairs[0].gap_mm.toFixed(7),
+            )}
+          />{" "}
+          mm
+          <button className="primary-button">Save</button>
+        </form>
+      )}
+      {error && <div role="alert">{error}</div>}
     </section>
   );
 }

@@ -25,6 +25,7 @@ import {
   summarizeResult,
 } from "./agent-activity.mjs";
 import { AgentSession, readAgentState } from "./agent-session.mjs";
+import { DesignReview } from "./design-review.mjs";
 import { BuildCache } from "./build-cache.mjs";
 import { Renderer } from "./renderer.mjs";
 import { Slicer } from "./slicer.mjs";
@@ -180,7 +181,12 @@ function dispatch(session, method, params, meta) {
   };
   // Waiting for a vote must never hold the model queue, including against
   // another call from the same client to clear its prompt.
-  if (method === "feedback" || method === "wait_for_build") return run();
+  if (
+    method === "feedback" ||
+    method === "wait_for_build" ||
+    method === "propose_design"
+  )
+    return run();
   const result = session.commandQueue.then(run);
   session.commandQueue = result.catch(() => {});
   return result;
@@ -336,6 +342,8 @@ async function runTool(session, method, params, client) {
       projectDir,
       reference,
       revision: snapshot?.revision ?? null,
+      geometrySelection: ui.geometrySelection ?? null,
+      review: session.review.state,
       agent: {
         author,
         follow: agents.follows(client),
@@ -439,14 +447,52 @@ async function runTool(session, method, params, client) {
             : "pass",
     };
   }
+  if (method === "query_geometry") return current.call(method, params);
+  if (method === "select_geometry") {
+    const { show, ...request } = params;
+    const result = await current.call(method, request);
+    checkRevision(session, params.revision);
+    if (show) {
+      if (client && agents.blockedUntil > Date.now())
+        throw new Error("User took over");
+      await control(session, "show_geometry", result);
+    }
+    if (!client) return result;
+    return {
+      ...result,
+      entities: result.entities.map(({ outline, ...entity }) => entity),
+    };
+  }
+  if (method === "check_requirements") return session.review.refresh();
+  if (method === "save_requirement" || method === "remove_requirement")
+    return session.review.edit(params.revision, params);
+  if (method === "design_inputs") return session.review.inputs(params.revision);
+  if (method === "propose_design")
+    return session.review.propose(params, author ?? "You");
+  if (method === "discard_proposal")
+    return session.review.discard(params.id, author);
+  if (method === "compare_proposals") {
+    const proposal = session.review.get(params.id).summary;
+    const against = params.against
+      ? session.review.get(params.against).summary
+      : undefined;
+    if (params.against === params.id)
+      throw new Error("Choose distinct proposals");
+    await control(session, "show_proposals", params);
+    return { proposal, against };
+  }
   if (method === "probe_fit") {
     const { show, track, ...request } = params;
     const result = await current.call("probe_fit", request);
     checkRevision(session, params.revision);
     if (track) agents.trackProbe(client, track, result);
     if (show) {
-      if (agents.blockedUntil > Date.now()) throw new Error("User took over");
-      await control(session, "show_fit_probe", { ...result, author });
+      if (client && agents.blockedUntil > Date.now())
+        throw new Error("User took over");
+      await control(session, "show_fit_probe", {
+        ...result,
+        author: author ?? "You",
+      });
     }
     return result;
   }
@@ -564,7 +610,7 @@ async function runTool(session, method, params, client) {
 }
 
 class Worker {
-  constructor(session, selection = {}) {
+  constructor(session, selection = {}, experiment) {
     const { python, projectDir, reference, workerEnv } = session.runtime;
     this.sequence = 0;
     this.pending = new Map();
@@ -589,6 +635,7 @@ class Worker {
         cwd: projectDir,
         env: {
           ...workerEnv,
+          CADKIT_EXPERIMENT: experiment ? JSON.stringify(experiment) : "",
           CADKIT_GEOMETRY_CACHE_DIR:
             workerEnv.CADKIT_GEOMETRY_CACHE_DIR ??
             path.join(app.getPath("userData"), "cache", "geometry"),
@@ -784,6 +831,8 @@ function createBuildCache(session) {
         performance: { ...entry.scene.performance },
       };
       session.snapshot = next;
+      await session.review.activate(next, entry.worker);
+      checkRevision(session, next.revision);
       session.agents.reset(next);
       session.selection = { ...(next.project.variant_selection ?? {}) };
       saveVariants(session);
@@ -913,6 +962,7 @@ async function stopSession(session = active) {
   for (const check of session.buildWaiters) check();
   rejectControls("Project session changed", session);
   session.cache?.close();
+  session.review?.close();
   session.slicer?.close();
   session.renderer?.close();
   const stopped = await Promise.allSettled([
@@ -1020,6 +1070,19 @@ async function activate(value) {
     await stopSession();
     active = session;
     session.cache = createBuildCache(session);
+    session.review = new DesignReview({
+      target,
+      check: (revision) => checkRevision(session, revision),
+      change: (review) => {
+        session.snapshot.review = review;
+        publish(session, { type: "review", review });
+      },
+      build: (selection, experiment) =>
+        new Worker({ runtime: session.runtime }, selection, experiment),
+      variants: async (selection) => {
+        await setVariants(session, selection);
+      },
+    });
     await library.remember(target, { replaceRecentId: value.replaceRecentId });
     session.slicer = new Slicer({
       userData: app.getPath("userData"),
@@ -1073,6 +1136,7 @@ async function activate(value) {
             )
           )
             return true;
+          if (file === session.review.file) return false;
           const declared = [
             ...session.inputs,
             ...(session.snapshot?.project.dependencies ?? []),
@@ -1090,6 +1154,13 @@ async function activate(value) {
     );
     session.watcher.on("all", (_event, file) => {
       if (active !== session || session.closed) return;
+      if (file === session.review.file) {
+        if (session.status.phase === "ready" && session.review.changed())
+          void dispatch(session, "check_requirements", {
+            revision: session.snapshot.revision,
+          }).catch(() => {});
+        return;
+      }
       // Creating an export folder is not a source edit. Files added/removed
       // inside a directory still produce their own filtered watcher events.
       if (_event === "addDir" || _event === "unlinkDir") return;
@@ -1303,12 +1374,20 @@ handle("cadkit:save-project-preview", async (params) => {
     rect.height < 1
   )
     throw new Error("Viewport is not ready");
-  let image = await window.webContents.capturePage({
-    x: Math.floor(rect.x),
-    y: Math.floor(rect.y),
-    width: Math.floor(rect.width),
-    height: Math.floor(rect.height),
-  });
+  let image;
+  try {
+    image = await window.webContents.capturePage({
+      x: Math.floor(rect.x),
+      y: Math.floor(rect.y),
+      width: Math.floor(rect.width),
+      height: Math.floor(rect.height),
+    });
+  } catch (error) {
+    // The compositor can disappear while a background thumbnail is in flight.
+    if (!params.manual && (!window || window.isDestroyed() || !canSave()))
+      return;
+    throw error;
+  }
   if (!canSave()) return;
   if (image.isEmpty())
     throw new Error("Viewport preview could not be captured");
@@ -1463,6 +1542,38 @@ handle("cadkit:mcp-config", () => {
 handle("cadkit:mechanical-report", (params) =>
   dispatch(requireSession(), "mechanical_report", params),
 );
+handle("cadkit:design", async (method, params) => {
+  const session = requireSession();
+  checkRevision(session, params.revision);
+  if (method === "proposal_scene") return session.review.get(params.id).scene;
+  if (method === "apply_proposal") {
+    if (session.status.phase !== "ready")
+      throw new Error("Wait for the current build");
+    const { summary } = session.review.get(params.id);
+    await session.review.apply(params.revision, params.id);
+    recordUserAction(session, {
+      type: "apply_proposal",
+      id: summary.id,
+      name: summary.name,
+      author: summary.author,
+    });
+    return;
+  }
+  if (
+    ![
+      "select_geometry",
+      "probe_fit",
+      "check_requirements",
+      "save_requirement",
+      "remove_requirement",
+      "design_inputs",
+      "propose_design",
+      "discard_proposal",
+    ].includes(method)
+  )
+    throw new Error("Unknown design action");
+  return dispatch(session, method, params);
+});
 handle("cadkit:measure", (params) =>
   dispatch(requireSession(), "measure", { ...params, show: false }),
 );

@@ -88,6 +88,66 @@ Native measurements include closest points. A measurement involving meshes is
 labelled approximate and has no invented analytic face information. A zero gap
 can mean contact **or overlap**; use validation to distinguish them.
 
+## Design review
+
+Choose **Faces** or **Edges** in the viewport. Shift-click a second surface
+or edge to measure the pair. Send an instruction with the selection to make
+the text and picked geometry available to connected agents in recent actions.
+The part source location identifies the body builder when available. Hole
+site matches use geometry and installed frames. An arbitrary boolean operation
+may have no named feature. Picking uses the visible surface position and
+resolves the nearest native entity. Inspect the outline at ambiguous boundaries.
+
+| Tool | Arguments | Behavior |
+| --- | --- | --- |
+| `query_geometry` | `revision`, `id`, `kind` (face or edge), optional `geometry`, `radius`, `offset`, `limit` | Page through up to 100 native entities per call. Filter by type or radius in mm. |
+| `select_geometry` | `revision`, one or two `targets`, optional `show` | Each target gives an installed component `id`, `kind` and either a zero-based `index` or `near` world point. Measures surface gap, parallel-axis pitch and signed parallel-plane offset where defined. |
+| `save_requirement` | `revision`, `rule`, optional `replace` | Save a named test or explicitly update one. |
+| `remove_requirement` | `revision`, `name` | Delete one named test. |
+| `check_requirements` | `revision` | Reload the project file and recalculate readings. |
+| `design_inputs` | `revision` | Read available numeric literals by module and the current variant options. |
+| `propose_design` | `revision`, `name` and one of `file` with `values`, `selection` or `combine` | Build an alternative in a separate Python worker. Return its ID, changed components, installed volume by material and requirement readings. |
+| `compare_proposals` | `revision`, `id`, optional `against` | Compare with the live model or another proposal, with linked navigation. |
+| `discard_proposal` | `revision`, `id` | Discard the calling agent's proposal. |
+
+Geometry indices expire after each build. Saved rules refer to installed
+component paths. Open **Design review** to set limits, or choose **Save check**
+on a fit probe to keep its exact participants and sampling parameters. Each
+rule has a unique `name`, `ids`, `metric` and a nonnegative `limit`. Use
+`min_gap` with the same ID order and optional `travel` and `steps` as a fit probe.
+Any overlap above the probe tolerance fails this check. Use one component
+for `max_x`, `max_y`, `max_z` (installed dimensions in mm) or `max_volume`
+(mm³). Meshes, missing parts and nominal envelopes leave checks unverified.
+
+Select two circular edges or cylindrical faces matching distinct named hole
+sites and choose **Save pitch** to preserve their axis spacing. A `pitch`
+rule uses a nominal `limit` and a `tolerance` in mm. Its two `ids` may be
+identical. Each corresponding `sites` entry gives a feature `name` and a
+zero-based `site` from `feature_matches`. The check resolves the cylinders on
+each build. Missing sites, ambiguous matches and nonparallel axes leave the
+result unverified. Select the reading to highlight the current geometry.
+
+The app repeats up to 64 rules on each build and variant activation. The file
+`cadkit-requirements/MODULE--ATTRIBUTE.json` contains `version` 1 and a `rules`
+array. Commit it with the source to use the same checks in another checkout.
+Check `get_state.review.error` for file errors and `review.results` for readings.
+Selecting a gap rule reopens its limiting sample. A sampled path can miss
+interference between positions. These checks are independent of export validation.
+
+In **Proposals**, choose **New** to try up to 32 uppercase numeric literals
+from a single imported project module or switch named variants. The app runs
+the same trusted project code in a separate process with the same filesystem
+access. Keep project builders free of side effects. There can be two concurrent
+builds and six proposals. Change the left comparison to another proposal or
+choose **Overlay**. **Combine** builds a fresh proposal for compatible edits
+to the same file. Volume totals cover installed manufactured occurrences,
+excluding purchased parts. Slicing may give different material usage.
+
+**Apply** requires desktop confirmation. Dimension changes update only the
+reviewed literals after checking the original file digest. Variant changes
+switch the active choices. A new build, a requirement edit or closing the
+project clears proposals. Only the requirements persist across sessions.
+
 ## Fit probes
 
 | Tool | Arguments | Behavior |

@@ -28,6 +28,9 @@ export function isReadOnlyMethod(method, params = {}) {
       "wait_for_build",
       "inspect",
       "inspect_connection",
+      "query_geometry",
+      "design_inputs",
+      "check_requirements",
       "mechanical_report",
       "screenshot",
       "slicer_settings",
@@ -65,7 +68,8 @@ export function isReadOnlyMethod(method, params = {}) {
     const p = params ?? {};
     return p.prompt === undefined && p.clearPrompt === undefined;
   }
-  if (method === "probe_fit") return params.show !== true;
+  if (method === "probe_fit" || method === "select_geometry")
+    return params.show !== true;
   if (method === "measure" || method === "section_view") {
     return params?.show === false;
   }
@@ -128,6 +132,24 @@ export function describeAction(method, params = {}, reason) {
       if (params.pose) return "Camera pose";
       if (params.zoom !== undefined) return "Zoom";
       return "Camera";
+    case "select_geometry":
+      return "Inspect geometry";
+    case "query_geometry":
+      return "Find " + params.kind + "s";
+    case "design_inputs":
+      return "Design inputs";
+    case "check_requirements":
+      return "Check requirements";
+    case "save_requirement":
+      return "Save " + params.rule.name;
+    case "remove_requirement":
+      return "Remove " + params.name;
+    case "propose_design":
+      return "Build " + params.name;
+    case "compare_proposals":
+      return "Compare proposals";
+    case "discard_proposal":
+      return "Discard proposal";
     case "probe_fit":
       return `Fit ${listNames(params.ids)}`;
     case "measure":
@@ -269,6 +291,18 @@ export function resolveActivityTarget(
 ) {
   if (!snapshot) return { targetIds: [], point: null };
 
+  if (method === "query_geometry" || method === "select_geometry") {
+    const targetIds = expandIds(
+      snapshot,
+      params.targets?.map((t) => t.id) ?? [params.id],
+    );
+    const item = result?.entities?.at(-1);
+    return {
+      targetIds,
+      point:
+        item?.point ?? item?.center ?? centerOfComponents(snapshot, targetIds),
+    };
+  }
   if (method === "probe_fit") {
     const pair = result?.samples[result.worst].pairs[0];
     const targetIds = expandIds(

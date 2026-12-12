@@ -20,7 +20,10 @@ before a multi-step edit. Keep a stable agent name, show the target while
 editing, check for feedback and verify the rendered revision. Check available
 tools first when the project pins an older release.
 
-Read the relevant modules when work crosses boundaries.
+Check `geometrySelection` and recent spatial instructions before interpreting
+a user's pick. Read `review` for existing checks. For design alternatives, use
+[proposals](references/desktop.md#requirements-and-proposals) to compare changes
+against those checks before editing the live model.
 
 | Task | Reference |
 | --- | --- |

@@ -1285,6 +1285,7 @@ class Resolution:
                 material=instance.material or ("purchased" if purchased else "printed"),
                 part=None if purchased else instance.part.name, explode=instance.explode,
                 metadata={"design": instance.part.describe(), "design_path": self._id(path),
+                          "design_frame": Frame.from_location(location).describe(),
                           "design_kind": "purchased" if purchased else "manufactured",
                           **({"representation": instance.part.representation} if purchased else {})})
         return result

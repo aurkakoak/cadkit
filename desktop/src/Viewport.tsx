@@ -68,6 +68,8 @@ import { displaySnapshot } from "./mechanics";
 import { SectionView } from "./SectionView";
 import { ClipPanel } from "./ClipPanel";
 import { MotionPanel } from "./MotionPanel";
+import { SpatialPanel, spatialOverlay } from "./Spatial";
+import type { GeometrySelection, PickMode } from "./types";
 import { FitPanel, fitOverlay } from "./FitPanel";
 import { MeasureHud } from "./MeasureHud";
 import {
@@ -86,6 +88,12 @@ import type { SectionView as Drawing } from "./types";
 import { guideCamera, type GuidePresentation } from "./guides";
 
 interface Props {
+  pickMode: PickMode;
+  onMode: (mode: PickMode) => void;
+  geometry: GeometrySelection | null;
+  onGeometry: (id: string, point: Vector, multiple: boolean) => void;
+  onClearGeometry: () => void;
+  onSaveProbe: (rule: import("./types").Rule) => Promise<void>;
   fitProbe: FitProbe | null;
   onFitSample: (index: number | null) => void;
   guide?: GuidePresentation | null;
@@ -289,9 +297,16 @@ export function Viewport(props: Props) {
     return component;
   };
 
-  const pivotAt = (viewer: Viewer, clientX: number, clientY: number) => {
+  const pointAt = (
+    viewer: Viewer,
+    clientX: number,
+    clientY: number,
+    id?: string,
+  ) => {
     if (!viewer.ready || instance.current !== viewer) return false;
-    const root = viewer.nestedGroup?.rootGroup;
+    const root = id
+      ? viewer.nestedGroup?.groups[id]
+      : viewer.nestedGroup?.rootGroup;
     if (!root) return false;
     const rect = viewer.renderer.domElement.getBoundingClientRect();
     if (!rect.width || !rect.height) return false;
@@ -310,12 +325,16 @@ export function Viewport(props: Props) {
     const hit = raycaster
       .intersectObjects(meshes, false)
       .find((item) => !clip || isPointVisibleInClip(item.point, clip));
-    if (!hit) return false;
+    return hit?.point;
+  };
+  const pivotAt = (viewer: Viewer, clientX: number, clientY: number) => {
+    const point = pointAt(viewer, clientX, clientY);
+    if (!point) return false;
     const pose = viewer.getCameraLocationSettings();
     const offset = new Vector3(...pose.position).sub(
       new Vector3(...pose.target),
     );
-    const nextTarget = hit.point.clone();
+    const nextTarget = point.clone();
     const nextPosition = nextTarget.clone().add(offset);
     animateCamera(viewer, nextPosition, nextTarget, pose.zoom);
     return true;
@@ -460,6 +479,22 @@ export function Viewport(props: Props) {
       if (event.button !== 0) return;
       const component = pickComponentAt(viewer, event.clientX, event.clientY);
       if (component) {
+        if (latest.current.pickMode !== "object") {
+          const point = pointAt(
+            viewer,
+            event.clientX,
+            event.clientY,
+            component.id,
+          );
+          if (point)
+            latest.current.onGeometry(
+              component.id,
+              point.toArray() as Vector,
+              event.shiftKey || event.ctrlKey || event.metaKey,
+            );
+          else latest.current.onError("Select a visible surface");
+          return;
+        }
         latest.current.onPick(
           component.id,
           event.shiftKey || event.ctrlKey || event.metaKey,
@@ -933,6 +968,18 @@ export function Viewport(props: Props) {
     };
   }, [props.fitProbe, props.hidden, ready]);
 
+  useEffect(() => {
+    const viewer = instance.current;
+    if (!viewer || !ready || !props.geometry) return;
+    const overlay = spatialOverlay(props.geometry, props.hidden);
+    viewer.scene.add(overlay.group);
+    viewer.update(true);
+    return () => {
+      overlay.dispose();
+      if (viewer.ready && instance.current === viewer) viewer.update(true);
+    };
+  }, [props.geometry, props.hidden, ready]);
+
   const decodedGhost = useMemo(
     () =>
       props.ghostScene ? decodeBaselineShapes(props.ghostScene.shapes) : null,
@@ -1183,6 +1230,23 @@ export function Viewport(props: Props) {
           </div>
         )}
       <div className="view-tools" aria-label="Viewport controls">
+        <select
+          className="pick-mode"
+          aria-label="Selection mode"
+          title="Selection mode · Shift + click to pair"
+          value={props.pickMode}
+          onChange={(event) => props.onMode(event.target.value as PickMode)}
+          disabled={
+            props.previewActive ||
+            !!props.sectionView ||
+            props.compareMode !== "off"
+          }
+        >
+          <option value="object">Objects</option>
+          <option value="face">Faces</option>
+          <option value="edge">Edges</option>
+        </select>
+        <span />
         <button
           title="Fit visible objects (Shift+F)"
           aria-label="Fit visible objects"
@@ -1369,8 +1433,21 @@ export function Viewport(props: Props) {
       <div ref={label} className="dimension-label">
         {props.measurement?.minimum_mm.toFixed(3)} <span>mm</span>
       </div>
+      {props.geometry && (
+        <SpatialPanel
+          key={JSON.stringify(props.geometry.entities.map((e) => e.ref))}
+          selection={props.geometry}
+          onSave={props.onSaveProbe}
+          close={props.onClearGeometry}
+        />
+      )}
       {props.fitProbe && (
-        <FitPanel probe={props.fitProbe} onSample={props.onFitSample} />
+        <FitPanel
+          key={JSON.stringify(props.fitProbe.ids)}
+          onSave={props.onSaveProbe}
+          probe={props.fitProbe}
+          onSample={props.onFitSample}
+        />
       )}
       <div className="viewport-caption">
         ORTHOGRAPHIC <span> Z UP</span>

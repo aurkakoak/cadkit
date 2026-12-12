@@ -362,6 +362,33 @@ class Session:
             self.models, {c["id"]: c for c in self.snapshot["components"]}, ids, plane=plane, mode=mode,
             offset=offset, tolerance=tolerance)}
 
+    def design_inputs(self, revision):
+        from .experiments import inputs
+        if revision != self.revision:
+            raise ValueError("This request belongs to an older build")
+        return {"files": inputs()}
+
+    def check_requirements(self, revision, rules):
+        from .requirements import evaluate
+        if revision != self.revision:
+            raise ValueError("This request belongs to an older build")
+        self.scene()
+        return {"revision": revision, "results": evaluate(rules, self.models, self.metadata)}
+
+    def query_geometry(self, revision, **params):
+        from .spatial import query
+        if revision != self.revision:
+            raise ValueError("This request belongs to an older build")
+        self.scene()
+        return {"revision": revision, **query(self, **params)}
+
+    def select_geometry(self, revision, targets):
+        from .spatial import resolve
+        if revision != self.revision:
+            raise ValueError("This request belongs to an older build")
+        self.scene()
+        return {"revision": revision, **resolve(self, targets)}
+
     def probe_fit(self, revision, ids, travel=None, steps=8):
         if revision != self.revision:
             raise ValueError("This request belongs to an older build")
@@ -490,8 +517,13 @@ def main():
     with redirect_stdout(sys.stderr):
         threads = configure_threads()
         timings = Timings()
+        experiment = None
+        if payload := os.environ.pop("CADKIT_EXPERIMENT", None):
+            from .experiments import Experiment
+            experiment = Experiment(**json.loads(payload))
+            sys.meta_path.insert(0, experiment)
         with timings.collect(), measure("cache_prepare"):
-            geometry_cache = GeometryCache.for_worker()
+            geometry_cache = None if experiment else GeometryCache.for_worker()
         with timings.collect(), measure("project_load"):
             project = load_project(args.project, parse_variants(args.variant))
         if geometry_cache is not None:
@@ -519,7 +551,7 @@ def main():
             try:
                 request = json.loads(line)
                 method = request["method"]
-                if method not in {"scene", "measure", "probe_fit", "section_view", "export_part", "export_parts", "export_guide", "mechanical_report", "render_assets"}:
+                if method not in {"scene", "measure", "design_inputs", "check_requirements", "query_geometry", "select_geometry", "probe_fit", "section_view", "export_part", "export_parts", "export_guide", "mechanical_report", "render_assets"}:
                     raise ValueError(f"Unknown method: {method}")
                 if method == "scene":
                     # Keep the Python Session's expanded arrays for inspection;
@@ -528,6 +560,8 @@ def main():
                     if not isinstance(params, dict) or params:
                         raise ValueError("scene takes no parameters")
                     result = session.scene_for_transport()
+                    if experiment and not experiment.loaded:
+                        raise ValueError("Experimental input was not imported by this design")
                 else:
                     result = getattr(session, method)(**request.get("params", {}))
                 if method == "scene":

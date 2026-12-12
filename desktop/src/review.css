@@ -1,0 +1,249 @@
+.pick-mode {
+  color: var(--text);
+  background: var(--panel);
+  border: 0;
+  font-size: 11px;
+  padding: 0 3px;
+  cursor: pointer;
+}
+.pick-mode:has(option:not(:first-child):checked) {
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+.view-tools {
+  max-width: calc(100% - 44px);
+  flex-wrap: wrap;
+}
+.spatial-panel .fit-heading span,
+.entity-row div + div {
+  color: var(--muted);
+  font-size: 11px;
+}
+.entity-row {
+  border-left: 3px solid #1bc8c0;
+  padding: 1px 7px;
+  display: grid;
+  gap: 3px;
+}
+.entity-row + .entity-row {
+  border-color: #ff9a39;
+}
+.entity-row > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  overflow-wrap: anywhere;
+}
+.review-toggle {
+  position: relative;
+}
+.review-toggle b {
+  position: absolute;
+  right: 0;
+  top: 0;
+  border-radius: 20px;
+  min-width: 13px;
+  font-size: 10px;
+  background: var(--accent);
+  color: var(--bg);
+}
+.review-toggle b.attention {
+  background: var(--warning);
+}
+.design-review {
+  background: var(--panel);
+  color: var(--text);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  width: min(960px, 94vw);
+  max-height: 92vh;
+  box-shadow: 0 12px 64px #0005;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.design-review::backdrop {
+  background: #02080e82;
+}
+.design-review fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.design-review header,
+.design-review footer,
+.review-tabs,
+.comparison-bar,
+.review-fields {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.design-review header,
+.design-review footer,
+.review-tabs,
+.comparison-bar {
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.design-review header,
+.design-review footer {
+  position: sticky;
+  z-index: 2;
+  background: var(--panel);
+}
+.design-review header {
+  top: 0;
+}
+.design-review footer {
+  bottom: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+.design-review button {
+  padding: 7px 10px;
+}
+.design-review [aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+.review-spacer {
+  flex: 1;
+}
+.review-tabs {
+  overflow-x: auto;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.design-review small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.design-review p {
+  padding: 0 18px;
+  color: var(--warning);
+}
+.design-review [role="alert"] {
+  overflow-wrap: anywhere;
+}
+.review-fields input,
+.design-review input,
+.design-review select {
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  min-width: 0;
+  padding: 7px 8px;
+}
+.review-fields input:not([type="number"]),
+.review-fields select {
+  flex: 1;
+}
+.review-fields input[type="number"] {
+  width: 84px;
+}
+.requirement-list,
+.new-proposal {
+  padding: 20px;
+}
+.requirement-list form {
+  margin-bottom: 12px;
+}
+.requirement-row,
+.comparison-data > div,
+.comparison-bar {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1fr;
+  gap: 12px;
+  align-items: center;
+}
+.requirement-row {
+  grid-template-columns: minmax(0, 1.5fr) 1fr 1fr 80px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.inspect-rule {
+  flex-direction: column;
+  align-items: start;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.design-dimensions {
+  margin-top: 18px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 9px 24px;
+}
+.design-dimensions label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.design-dimensions input {
+  width: 110px;
+}
+.comparison-bar {
+  grid-template-columns: 1fr auto 1fr;
+}
+.comparison-bar select {
+  justify-self: start;
+  color: var(--diff-modified);
+  max-width: 100%;
+}
+.comparison-bar strong {
+  text-align: right;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.design-canvas {
+  height: clamp(210px, 38vh, 470px);
+  position: relative;
+  background: var(--canvas);
+  overflow: hidden;
+}
+.design-canvas:not(.overlay)::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  height: 100%;
+  top: 0;
+  border-left: 1px solid var(--line);
+  pointer-events: none;
+}
+.comparison-data > div {
+  padding: 8px 20px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  align-items: start;
+}
+.comparison-data > div > span:first-child {
+  color: var(--muted);
+}
+.reading.pass {
+  color: var(--accent);
+}
+.reading.fail {
+  color: var(--diff-removed);
+}
+.reading.unverified {
+  color: var(--warning);
+}
+
+.design-review .primary-button,
+.fit-panel .primary-button {
+  margin: 0;
+  padding: 7px 12px;
+}
+.design-review .primary-button:hover,
+.fit-panel .primary-button:hover {
+  background: var(--accent);
+  filter: brightness(1.08);
+}
