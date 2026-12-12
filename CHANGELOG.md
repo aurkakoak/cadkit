@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/aurkakoak/cadkit/compare/v0.10.0...v0.11.0) (2026-12-12)
+
+
+### Features
+
+* add multi-agent desktop collaboration and native fit probes ([#6](https://github.com/aurkakoak/cadkit/issues/6)) ([ac7dd7f](https://github.com/aurkakoak/cadkit/commit/ac7dd7fb355396d3bc86d542ac36ac07ec89f324))
+
 ## [0.10.0](https://github.com/aurkakoak/cadkit/compare/v0.9.0...v0.10.0) (2026-12-06)
 
 
