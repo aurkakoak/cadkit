@@ -34,9 +34,11 @@ def test_all_installer_checksums_cover_actual_content(tmp_path):
               "cadkit_py-0.2.0.tar.gz", "cadkit-skill-0.2.0.zip"]
     for name in names:
         (tmp_path / name).write_bytes(name.encode())
+    (tmp_path / "desktop-test-results").mkdir()
+    (tmp_path / "annotation-cards-light.png").write_bytes(b"diagnostic")
     release.prepare_assets(tmp_path, "0.2.0")
     lines = (tmp_path / "SHA256SUMS").read_text().splitlines()
-    assert len(lines) == len(names)
+    assert [line.split("  ")[1] for line in lines] == sorted(names)
     for line in lines:
         digest, name = line.split("  ")
         assert digest == hashlib.sha256((tmp_path / name).read_bytes()).hexdigest()
