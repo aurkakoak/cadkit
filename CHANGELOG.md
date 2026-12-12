@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.15.0](https://github.com/aurkakoak/cadkit/compare/v0.14.0...v0.15.0) (2026-12-12)
+
+
+### Features
+
+* Compare straight and stepped heat-set pockets in **Heat-set inserts**, `cadkit inserts` or the `inspect_inserts` MCP tool. The desktop's 4.1 mm trial for a 4.0 mm M3 pocket is adjustable. A missing pilot measurement stays unverified. ([#12](https://github.com/aurkakoak/cadkit/pull/12))
+* Print an engraved strip with a 4.0 mm straight control and four wider entries over the same bore. Omit `--entry-depth` to vary the full bore instead.
+
+  ```sh
+  cadkit insert-coupon --bore 4 --depth 6.7 --entry-depth 0.8 --diameters 4 4.05 4.1 4.15 4.2 --output entries.stl
+  ```
+
+
+### Bug Fixes
+
+* stabilize cylindrical inspection, fit previews and cached design comparisons ([#10](https://github.com/aurkakoak/cadkit/issues/10)) ([37b92ee](https://github.com/aurkakoak/cadkit/commit/37b92ee908162b144ea26a3b33087b5731c1f248))
+
 ## [0.14.0](https://github.com/aurkakoak/cadkit/compare/v0.11.0...v0.14.0) (2026-12-12)
 
 
