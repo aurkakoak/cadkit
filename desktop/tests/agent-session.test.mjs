@@ -1,6 +1,56 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AgentSession } from "../electron/agent-session.mjs";
+import { AgentSession, readAgentState } from "../electron/agent-session.mjs";
+
+test("get_state reconciles a build activated during a viewport read", async () => {
+  const session = {
+    snapshot: { revision: "old" },
+    status: { phase: "building" },
+    mechanicalReport: { revision: "old" },
+  };
+  let displayed = { revision: "old", sectionView: { plane: "XY" } };
+  const read = async () => {
+    const reply = displayed;
+    session.snapshot = { revision: "new" };
+    session.status = { phase: "ready" };
+    session.mechanicalReport = null;
+    return reply;
+  };
+  const state = await readAgentState(session, read, async () => {
+    displayed = { revision: "new", sectionView: null };
+  });
+  assert.equal(state.snapshot.revision, "new");
+  assert.equal(state.status.phase, "ready");
+  assert.equal(state.mechanicalReport, null);
+  assert.deepEqual(state.ui, { revision: "new", sectionView: null });
+});
+
+test("get_state bounds recovery and never combines mismatched revisions", async () => {
+  const session = { snapshot: { revision: "new" } };
+  let reads = 0;
+  await assert.rejects(
+    readAgentState(
+      session,
+      async () => {
+        reads++;
+        return { revision: "old" };
+      },
+      async () => {},
+    ),
+    /View is rebuilding/,
+  );
+  assert.equal(reads, 2);
+  await assert.rejects(
+    readAgentState(
+      session,
+      async () => {
+        throw new Error("Project session changed");
+      },
+      assert.fail,
+    ),
+    /Project session changed/,
+  );
+});
 
 test("independent expiry, quiet reads and late results cannot steal or resurrect focus", (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"] });

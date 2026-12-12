@@ -1182,6 +1182,7 @@ function ProjectWorkbench({
       await waitForFrame();
       return { capturing: Boolean(params?.capturing) };
     }
+    if (method === "get_state") return uiState();
     if (!scene) throw new Error("Build a project first");
     if (params.revision && params.revision !== scene.revision)
       throw new Error("Stale view revision; read get_state again");
@@ -1203,7 +1204,6 @@ function ProjectWorkbench({
         }),
       ),
     ];
-    if (method === "get_state") return uiState();
     if (method === "show_guide") {
       const guide = scene.guides?.find((g) => g.id === params.guide);
       if (!guide) throw new Error("Unknown assembly guide");

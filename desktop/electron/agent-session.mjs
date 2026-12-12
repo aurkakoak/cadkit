@@ -7,6 +7,21 @@ import {
 const RECENT_MS = 60_000;
 const RESULT_MS = 4_000;
 
+// A worker can activate a new build while the renderer answers get_state.
+// Match the reply to the live snapshot after IPC. If the view still lags,
+// give it one chance to catch up without mixing revisions or retrying errors.
+export async function readAgentState(session, readView, waitForViewport) {
+  let ui = session.snapshot ? await readView() : {};
+  if (session.snapshot && ui.revision !== session.snapshot.revision) {
+    await waitForViewport();
+    ui = await readView();
+  }
+  const { snapshot, status, mechanicalReport } = session;
+  if (snapshot && ui.revision !== snapshot.revision)
+    throw new Error("View is rebuilding; retry get_state");
+  return { ui, snapshot, status, mechanicalReport };
+}
+
 // One project owns the clock, so renderer reloads and multiple MCP transports
 // agree on which calls are visible. Never send transport identifiers to the UI.
 export class AgentSession {

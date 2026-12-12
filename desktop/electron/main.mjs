@@ -24,7 +24,7 @@ import {
   resolveActivityTarget,
   summarizeResult,
 } from "./agent-activity.mjs";
-import { AgentSession } from "./agent-session.mjs";
+import { AgentSession, readAgentState } from "./agent-session.mjs";
 import { BuildCache } from "./build-cache.mjs";
 import { Renderer } from "./renderer.mjs";
 import { Slicer } from "./slicer.mjs";
@@ -326,14 +326,13 @@ async function runTool(session, method, params, client) {
   }
   if (method === "get_state") {
     const compact = params.summary || params.query;
-    const ui = snapshot ? await control(session, "get_state") : {};
-    if (
-      snapshot &&
-      (ui.revision !== snapshot.revision || snapshot !== session.snapshot)
-    )
-      throw new Error("View is rebuilding; retry get_state");
+    const { ui, snapshot, status, mechanicalReport } = await readAgentState(
+      session,
+      () => control(session, "get_state"),
+      () => waitForBuild(session, { waitSeconds: 5 }),
+    );
     const common = {
-      status: session.status,
+      status,
       projectDir,
       reference,
       revision: snapshot?.revision ?? null,
