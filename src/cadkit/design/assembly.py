@@ -1459,7 +1459,10 @@ class Project(ProjectRecord):
         return validate_mechanics(self._mechanics(assembly), assembly, scan_collisions=scan_collisions, tolerance_mm3=tolerance_mm3)
 
     def describe(self):
-        return {**super().describe(), "design": self._definition.describe(), "pose": dict(self._default_pose),
+        description = super().describe()
+        if hasattr(self, "_binding"):
+            description.setdefault("dependencies", []).append(str(self._binding.path))
+        return {**description, "design": self._definition.describe(), "pose": dict(self._default_pose),
                 "guides": self.guide_descriptions(),
                 "purchased_bom": self._definition.purchased_bom()}
 

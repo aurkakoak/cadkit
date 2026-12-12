@@ -172,6 +172,21 @@ class Session:
         self.mechanical_reports = {}
         self.timings = timings if timings is not None else Timings()
         self.geometry_cache = geometry_cache
+        self.guard = None
+        if hasattr(project, "_binding"):
+            from .geometry_cache import _inventory, _source_roots
+            if geometry_cache and hasattr(geometry_cache, "inputs"):
+                self.guard = (geometry_cache.roots, geometry_cache.dependencies,
+                              geometry_cache.root, geometry_cache.inputs)
+            else:
+                roots = _source_roots()
+                dependencies = project.describe()["dependencies"]
+                root = Path.cwd()/".cadkit"
+                try:
+                    self.guard = (roots, dependencies, root, _inventory(roots, dependencies, root)[0])
+                except (OSError, ValueError):
+                    # A failed inventory disables trials, never ordinary modelling.
+                    pass
 
     def performance(self):
         return {**self.timings.describe(), **self.scene_counts,
@@ -389,7 +404,32 @@ class Session:
         from .experiments import inputs
         if revision != self.revision:
             raise ValueError("This request belongs to an older build")
-        return {"files": inputs()}
+        files = inputs()
+        if self.guard and self.project._binding.path.is_relative_to(Path.cwd().resolve()):
+            self.verify_design(revision)
+            files.insert(0, self.project._binding.describe())
+        return {"files": files}
+
+    def verify_design(self, revision):
+        from .geometry_cache import _inventory
+        if revision != self.revision or not self.guard:
+            raise ValueError("Expected a current typed design")
+        roots, dependencies, root, original = self.guard
+        cache = self.geometry_cache
+        if cache and cache.stats["status"] == "inputs_changed":
+            raise ValueError("Design sources changed. Rebuild before comparing.")
+        if cache and hasattr(cache, "inputs"):
+            # Include lazy imports discovered while resolving the live scene.
+            roots, original = cache.roots, cache.inputs
+        if (original != _inventory(roots, dependencies, root)[0]
+                or self.project._binding.sha != hashlib.sha256(self.project._binding.path.read_bytes()).hexdigest()):
+            raise ValueError("Design sources changed. Rebuild before comparing.")
+        return {"revision": revision}
+
+    def design_plan(self):
+        from .incremental import plan
+        self.verify_design(self.revision)
+        return plan(self.project, self.geometry_cache)
 
     def check_requirements(self, revision, rules):
         from .requirements import evaluate
@@ -519,6 +559,8 @@ class Session:
 
 def project_dependencies(project):
     dependencies = set(getattr(getattr(project, "_variants", None), "dependencies", ()))
+    if hasattr(project, "_binding"):
+        dependencies.add(str(project._binding.path))
     prefixes = (Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve())
     for module in tuple(sys.modules.values()):
         filename = getattr(module, "__file__", None)
@@ -555,17 +597,21 @@ def main():
         threads = configure_threads()
         timings = Timings()
         experiment = None
-        if payload := os.environ.pop("CADKIT_EXPERIMENT", None):
+        request = json.loads(os.environ.pop("CADKIT_EXPERIMENT", "") or "{}")
+        if request and not request.get("typed") and not request.get("variant"):
             from .experiments import Experiment
-            experiment = Experiment(**json.loads(payload))
+            experiment = Experiment(**request)
             sys.meta_path.insert(0, experiment)
         with timings.collect(), measure("cache_prepare"):
             geometry_cache = None if experiment else GeometryCache.for_worker()
         with timings.collect(), measure("project_load"):
             project = load_project(args.project, parse_variants(args.variant))
+            if request.get("typed"):
+                from .design.inputs import trial
+                project = trial(project, request)
         if geometry_cache is not None:
             with timings.collect(), measure("cache_prepare"):
-                geometry_cache.prepare(args.project, project)
+                geometry_cache.prepare(args.project, project, read_only=bool(request))
         session = Session(
             project,
             lambda message: emit({"event": "progress", "message": message}),
@@ -589,7 +635,7 @@ def main():
             try:
                 request = json.loads(line)
                 method = request["method"]
-                if method not in {"scene", "measure", "design_inputs", "check_requirements", "inspect_inserts", "export_insert_coupon", "query_geometry", "select_geometry", "probe_fit", "section_view", "export_part", "export_parts", "export_guide", "mechanical_report", "render_assets"}:
+                if method not in {"scene", "measure", "design_inputs", "verify_design", "design_plan", "check_requirements", "inspect_inserts", "export_insert_coupon", "query_geometry", "select_geometry", "probe_fit", "section_view", "export_part", "export_parts", "export_guide", "mechanical_report", "render_assets"}:
                     raise ValueError(f"Unknown method: {method}")
                 if method == "scene":
                     # Keep the Python Session's expanded arrays for inspection;

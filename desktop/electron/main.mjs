@@ -184,7 +184,8 @@ function dispatch(session, method, params, meta) {
   if (
     method === "feedback" ||
     method === "wait_for_build" ||
-    method === "propose_design"
+    method === "propose_design" ||
+    method === "plan_design"
   )
     return run();
   const result = session.commandQueue.then(run);
@@ -468,8 +469,12 @@ async function runTool(session, method, params, client) {
   if (method === "save_requirement" || method === "remove_requirement")
     return session.review.edit(params.revision, params);
   if (method === "design_inputs") return session.review.inputs(params.revision);
-  if (method === "propose_design")
-    return session.review.propose(params, author ?? "You");
+  if (method === "propose_design" || method === "plan_design")
+    return session.review.propose(
+      params,
+      author ?? "You",
+      method === "plan_design",
+    );
   if (method === "discard_proposal")
     return session.review.discard(params.id, author);
   if (method === "compare_proposals") {
@@ -1584,6 +1589,7 @@ handle("cadkit:design", async (method, params) => {
       "save_requirement",
       "remove_requirement",
       "design_inputs",
+      "plan_design",
       "propose_design",
       "discard_proposal",
     ].includes(method)

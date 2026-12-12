@@ -181,3 +181,20 @@ test("requirements survive reactivation, reject concurrent edits and isolate mal
   );
   assert.equal(readFileSync(review.file, "utf8"), raw + " ");
 });
+
+test("closing a review prevents a late worker from publishing a proposal", async (t) => {
+  const { review } = await setup(t);
+  let deliver;
+  const pending = new Promise((resolve) => {
+    deliver = resolve;
+  });
+  review.build = () => ({ call: () => pending, close() {} });
+  const proposal = review.propose(
+    { revision, name: "Option B", selection: { model: "B" } },
+    "Layout",
+  );
+  review.close();
+  deliver(scene);
+  await assert.rejects(proposal, /expired/);
+  assert.deepEqual(review.state.proposals, []);
+});

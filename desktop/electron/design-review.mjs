@@ -79,6 +79,22 @@ function withHistory(readings, previous, newBuild) {
   });
 }
 
+function impact(definitions, frames, live) {
+  const grouped = { build: [], reuse: [], resume: [], moved: [] };
+  for (const [id, decision] of Object.entries(definitions))
+    grouped[decision.action].push(id);
+  for (const c of live.components) {
+    const before = c.metadata?.design_frame;
+    if (
+      before &&
+      frames[c.id] &&
+      JSON.stringify(before) !== JSON.stringify(frames[c.id])
+    )
+      grouped.moved.push(c.id);
+  }
+  return { ...grouped, definitions };
+}
+
 function prepare(files, file, values) {
   const input = files.find((f) => f.file === file);
   if (!input) throw new Error("Choose a file from design_inputs");
@@ -87,23 +103,36 @@ function prepare(files, file, values) {
   for (const [name, value] of Object.entries(values)) {
     const param = input.dimensions.find((p) => p.name === name);
     if (!param) throw new Error("Unknown design input: " + name);
+    if (
+      typeof value !== typeof param.value ||
+      (param.type === "int" && !Number.isSafeInteger(value)) ||
+      (typeof value === "number" && !Number.isFinite(value))
+    )
+      throw new Error("Invalid design input type: " + name);
     if (value === param.value) continue;
     edits.push([param.start, param.end, String(value)]);
     changes.push({ name, before: param.value, after: value, line: param.line });
   }
   if (!edits.length || edits.length > 32)
     throw new Error("Change 1–32 inputs in one module");
+  if (input.typed) {
+    const changed = Object.fromEntries(changes.map((c) => [c.name, c.after]));
+    const experiment = { typed: true, file, sha: input.sha, values: changed };
+    if (Buffer.byteLength(JSON.stringify(experiment)) > 64000)
+      throw new Error("Design edits too large");
+    return { experiment, changes };
+  }
   edits.sort((a, b) => b[0] - a[0]);
   return { experiment: { file, sha: input.sha, edits }, changes };
 }
 
 // The renderer reviews the exact edits compiled by the experimental worker.
 // No Python text, path or byte ranges from an MCP client reach the write.
-function applyEdits(root, { file, sha, edits }) {
+function applyEdits(root, { file, sha, edits, typed, values }) {
   const target = path.resolve(root, file);
   if (
     !target.startsWith(root + path.sep) ||
-    !target.endsWith(".py") ||
+    !target.endsWith(typed ? ".cadkit.json" : ".py") ||
     realpathSync(target) !== target
   )
     throw new Error("Expected a project source file");
@@ -111,6 +140,18 @@ function applyEdits(root, { file, sha, edits }) {
   let bytes = readFileSync(target);
   if (hash(bytes) !== sha)
     throw new Error("Source changed. Rebuild before applying.");
+  if (typed) {
+    const next =
+      JSON.stringify(
+        { ...JSON.parse(bytes.toString("utf8")), ...values },
+        null,
+        2,
+      ) + "\n";
+    if (Buffer.byteLength(next) > 512000)
+      throw new Error("Design input file too large");
+    atomicReplace(target, next, stat.mode);
+    return;
+  }
   for (const [start, end, literal] of edits)
     bytes = Buffer.concat([
       bytes.subarray(0, start),
@@ -263,19 +304,20 @@ export class DesignReview {
     }
     return {
       revision,
-      files: this.files.map(({ file, dimensions }) => ({
+      files: this.files.map(({ file, dimensions, typed }) => ({
+        typed,
         file,
-        dimensions: dimensions.map(({ name, line, value }) => ({
-          name,
-          line,
-          value,
-        })),
+        dimensions: dimensions.map(({ start, end, ...parameter }) => parameter),
       })),
       variants: this.scene.project.variants ?? {},
     };
   }
 
-  async propose({ revision, name, file, values, selection, combine }, author) {
+  async propose(
+    { revision, name, file, values, selection, combine },
+    author,
+    planOnly = false,
+  ) {
     this.unchanged(revision);
     const raw = this.raw;
     if (this.workers.size >= 2 || this.trials.size + this.workers.size >= 6)
@@ -316,12 +358,34 @@ export class DesignReview {
       await this.inputs(revision);
       ({ experiment, changes } = prepare(this.files, file, values));
     } else throw new Error("Choose file and values, selection, or combine");
+    if (planOnly && !experiment?.typed)
+      throw new Error("Choose a typed file from design_inputs");
+    if (experiment?.typed)
+      await this.worker.call("verify_design", { revision });
     this.unchanged(revision, raw);
     if (this.workers.size >= 2 || this.trials.size + this.workers.size >= 6)
       throw new Error("Proposal build limit reached");
-    const worker = this.build({ ...current, ...selection }, experiment);
+    const worker = this.build(
+      { ...current, ...selection },
+      experiment ?? { variant: true },
+    );
     this.workers.add(worker);
+    const ensureActive = () => {
+      this.unchanged(revision, raw);
+      if (!this.workers.has(worker)) throw new Error("Proposal expired");
+    };
     try {
+      if (planOnly) {
+        const { definitions, frames } = await worker.call("design_plan");
+        await this.worker.call("verify_design", { revision });
+        ensureActive();
+        return {
+          revision,
+          file,
+          changes,
+          ...impact(definitions, frames, this.scene),
+        };
+      }
       const scene = await worker.call("scene");
       const rules = this.results.map((r) => r.rule);
       const { results } = rules.length
@@ -330,8 +394,22 @@ export class DesignReview {
             rules,
           })
         : { results: [] };
-      this.unchanged(revision, raw);
+      let rebuild;
+      if (experiment?.typed) {
+        await this.worker.call("verify_design", { revision });
+        const cache = scene.performance?.geometry_cache;
+        const frames = Object.fromEntries(
+          scene.components.map((c) => [c.id, c.metadata?.design_frame]),
+        );
+        rebuild = {
+          status: cache?.status ?? "disabled",
+          seconds: scene.performance?.worker_seconds,
+          ...impact(cache?.decisions ?? {}, frames, this.scene),
+        };
+      }
+      ensureActive();
       const summary = {
+        rebuild,
         id: randomUUID(),
         name,
         revision,
@@ -369,8 +447,15 @@ export class DesignReview {
     this.unchanged(revision);
     const trial = this.get(id);
     if (trial.selection) return this.variants(trial.selection);
-    applyEdits(this.target.projectDir, trial.experiment);
-    this.close();
-    this.change(this.state);
+    const commit = () => {
+      this.unchanged(revision);
+      this.get(id);
+      applyEdits(this.target.projectDir, trial.experiment);
+      this.close();
+      this.change(this.state);
+    };
+    if (trial.experiment.typed)
+      return this.worker.call("verify_design", { revision }).then(commit);
+    commit();
   }
 }

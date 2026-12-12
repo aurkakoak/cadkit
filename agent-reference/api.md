@@ -168,3 +168,21 @@ Connections derive hardware, joints and fastenings from part features. Use
 `driver_access()` for tool access. [Assemblies](declarative-assemblies.md) covers
 nested participant exports and graph declarations; [mechanics](mechanics.md)
 covers static contracts, hardware, validation and app/MCP evidence.
+
+
+## Incremental designs (CadKit 0.16+)
+
+For scoped proposals, wrap an assembly factory with
+`ck.design_project(make_project, Path(__file__).with_name("sizes.cadkit.json"), left=Size(), right=Size())`.
+Start with a project-local UTF-8 JSON object `{}`. Commit it with the source.
+The factory receives validated frozen Dimensions as keyword arguments.
+Scope keys such as `left.width` are independent. In projects with variants,
+call this inside the variant builder. Metadata alone does not enable editing.
+
+Use `ck.recipe(plate_blank, size.width, size.depth)` as a Part or Purchased
+body only for deterministic module-level functions. Bind every geometry input.
+Pass scalars, tuples or frozen dataclasses. Do not read editable globals or the
+override file inside the builder. Declare external assets as variant dependencies.
+Keep placement in the assembly and built-in features ordered on the definition.
+This permits reuse of finished bodies and restart from a validated solid before
+a changed feature. Ordinary callables and custom finalizers rebuild on edits.

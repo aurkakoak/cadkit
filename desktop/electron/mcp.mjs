@@ -42,6 +42,7 @@ for (const [name, definition] of Object.entries(definitions)) {
           "inspect_inserts",
           "query_geometry",
           "design_inputs",
+          "plan_design",
           "check_requirements",
           "mechanical_report",
           "screenshot",

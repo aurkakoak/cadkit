@@ -125,7 +125,7 @@ mechanics and hardware sites from the loaded project. Measurements still use
 native geometry. Fabrication builders and ordinary CLI/Python calls retain
 their existing behavior.
 
-The native cache invalidates the **whole project revision** on changes
+By default the native cache invalidates the **whole project revision** on changes
 to Python source contents or membership, declared dependency files/directories,
 project metadata/variants, environment, interpreter or installed distribution
 versions/records. Desktop activation tokens and process/session launch identifiers
@@ -133,7 +133,20 @@ are excluded from the environment fingerprint; geometry must not depend on them.
 Source from external and lazy imports is tracked, including
 when a warm build skips the import. Content hashes detect edits even when a
 file's size and timestamp are unchanged. Input changes during a build prevent
-publishing its cache. There is no per-part incremental dependency inference yet.
+publishing its cache.
+
+[Typed designs](../reference/design-parts.md#incremental-design-inputs) can
+reuse explicit `ck.recipe` bodies across edits confined to their bound JSON
+file. Other source, asset, runtime and environment changes invalidate reuse.
+The worker compares the recipe's arguments and ordered built-in operations
+for each local definition. Within the cache budget it saves validated solids
+before features, including bores, insert pockets and counterbores. A matching
+prefix allows a restart at the first changed operation. Missing checkpoints
+fall back to an earlier prefix or a full build. `performance.geometry_cache`
+reports `decisions`, `checkpoints_used` and `checkpoints_saved` for these projects.
+A resumed part counts as a miss for the finished body. A placement-only edit
+can reuse the local solid across all its occurrences. Typed proposal workers
+use read-only cache access and never publish trial geometry.
 
 Geometry builders must be deterministic functions of those inputs. Declare
 additional data files through `Variants(..., dependencies=(...))`. Clocks, random
@@ -371,8 +384,8 @@ described above now implements revision invalidation, corruption recovery,
 atomic publication and bounded storage. Paired display caching is described
 above. Open areas of investigation include the following.
 
-1. Track dependencies per body/feature so editing a bracket reuses an unchanged
-   gear. Arbitrary Python closures and module globals make a callable's name or
+1. Extend the explicit typed-input reuse described above to additional
+   operations while preserving conservative fallback. Arbitrary Python closures and module globals make a callable's name or
    `repr` insufficient as a cache key. Use explicit build inputs/dependencies or
    conservative invalidation where dependencies cannot be established.
 2. Present saved display geometry while native geometry becomes available, and

@@ -49,6 +49,14 @@ const validationOverride = z
   .describe(
     "Explicit reason for exporting despite assembly failures; saved with the artifact report. Read mechanical_report first.",
   );
+const designValues = z.record(
+  z.string(),
+  z.union([
+    z.number().finite().min(-1e12).max(1e12),
+    z.boolean(),
+    z.string().max(4096),
+  ]),
+);
 const label = z.string().trim().min(1).max(80);
 const kind = z.enum(["face", "edge"]);
 const target = z.object({
@@ -146,19 +154,22 @@ const rawDefinitions = {
   },
   design_inputs: {
     description:
-      "Find editable uppercase numeric Python literals by project file, plus available variant choices for propose_design.",
+      "Find editable typed scope.field inputs with units and bounds, numeric Python literals and variant choices. Use the exact file and names returned.",
     schema: z.object({ revision }),
+  },
+  plan_design: {
+    description:
+      "Preview a typed design edit before building geometry. Use a typed file and changed values from design_inputs. Returns predicted local builds, reuse, feature restarts, moved instances and reasons. No proposal or file changes.",
+    schema: z.object({ revision, file: z.string(), values: designValues }),
   },
   propose_design: {
     description:
-      "Build a named alternative in a separate process. Pass file and values from design_inputs, a variant selection, or combine two compatible dimension proposal IDs. Returns changed components, installed manufactured volume by material and requirement results. Leaves source and view untouched. Expires on live rebuild or requirement edit.",
+      "Build a named alternative in a separate process. Pass file and values from design_inputs, a variant selection, or combine two compatible dimension proposal IDs. Returns changed components, installed manufactured volume, checks and actual rebuild decisions for typed trials. Leaves source and view untouched. Expires on live rebuild or requirement edit.",
     schema: z.object({
       revision,
       name: label,
       file: z.string().optional(),
-      values: z
-        .record(z.string(), z.number().finite().min(-1e12).max(1e12))
-        .optional(),
+      values: designValues.optional(),
       selection: z.record(z.string(), z.string()).optional(),
       combine: z.array(z.string()).min(2).max(6).optional(),
     }),
@@ -544,5 +555,12 @@ export const definitions = Object.fromEntries(
 export function validateCommand(method, params) {
   const definition = definitions[method];
   if (!definition) throw new Error(`Unknown operation: ${method}`);
-  return definition.schema.parse(params ?? {});
+  const parsed = definition.schema.parse(params ?? {});
+  if (
+    method === "propose_design" &&
+    parsed.file?.endsWith(".py") &&
+    Object.values(parsed.values ?? {}).some((v) => typeof v !== "number")
+  )
+    throw new Error("Python literals must be numeric");
+  return parsed;
 }

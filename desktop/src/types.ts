@@ -674,7 +674,20 @@ export interface Reading {
   overlap_mm3?: number;
   before?: { value?: number; status: string };
 }
+export interface Rebuild {
+  status?: string;
+  seconds?: number;
+  build: string[];
+  resume: string[];
+  reuse: string[];
+  moved: string[];
+  definitions: Record<
+    string,
+    { action: string; reason: string; resume_at?: string }
+  >;
+}
 export interface Proposal {
+  rebuild?: Rebuild;
   id: string;
   name: string;
   revision: string;
@@ -682,8 +695,8 @@ export interface Proposal {
   file?: string;
   changes: {
     name: string;
-    before: string | number;
-    after: string | number;
+    before: string | number | boolean;
+    after: string | number | boolean;
     line?: number;
   }[];
   results: Reading[];

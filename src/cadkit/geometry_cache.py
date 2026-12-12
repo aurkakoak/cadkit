@@ -1,8 +1,8 @@
 """Desktop-only, revision-scoped native geometry cache.
 
 Builders must depend on source, environment, variants and declared input files.
-This deliberately invalidates the whole project when any tracked input changes;
-it does not infer dependencies of arbitrary Python closures.
+Only changes confined to a bound design file may reuse explicit recipes across
+revisions. All other source and dependency changes invalidate the project.
 """
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -28,7 +28,7 @@ from .display_cache import DisplayCache
 _active = ContextVar("cadkit_geometry_cache", default=None)
 # Binary BREP preserves curve parameters. Text round-trips can change the
 # tessellation and flag an unchanged component as modified on a cache hit.
-_FORMAT = 3
+_FORMAT = 4
 _IGNORED = {".git", ".cadkit", ".cache", ".venv", "venv", "node_modules", "__pycache__", "build", "dist"}
 _INACTIVE = {"unavailable", "inputs_changed", "unsupported"}
 _LAUNCH_ENV = {"DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN", "GIO_LAUNCHED_DESKTOP_FILE_PID",
@@ -142,6 +142,9 @@ class GeometryCache:
         self.initial_roots = list(self.roots)
         self.runtime = _runtime() if runtime is None else runtime
         self.cache_display = False
+        self.read_only = False
+        self.design = False
+        self.cross_revision = False
         self.display = DisplayCache(self.root, self.runtime, max_bytes)
         self.dependencies = []
         self.reader = None
@@ -179,7 +182,7 @@ class GeometryCache:
         except Exception:
             return None
 
-    def prepare(self, reference, project):
+    def prepare(self, reference, project, *, read_only=False):
         from .design.assembly import Project
         if type(project) is not Project:
             self.stats["status"] = "unsupported"
@@ -187,13 +190,24 @@ class GeometryCache:
             return
         try:
             # Enforce a reduced budget even if this build cannot fit in it.
-            self._prune()
+            self.read_only = self.display.read_only = read_only
+            if not read_only:
+                self._prune()
             description = project.describe()
             self.dependencies = [str(Path(p).absolute()) for p in description.get("dependencies", ())]
             self.roots = sorted(set(self.roots + _source_roots()))
             context = [str(Path.cwd().resolve()), reference, description,
                        self.runtime, _digest({k: v for k, v in os.environ.items() if k not in _LAUNCH_ENV}), _FORMAT]
+            binding = getattr(project, "_binding", None)
+            self.design = binding is not None
+            if self.design:
+                self.stats.update(decisions={}, checkpoints_used=0, checkpoints_saved=0)
+                self.revision = _digest([description, binding.values])
+                # One atomic archive per project/variant. Its inventory still
+                # covers the full source tree, lazy imports and declared assets.
+                context[2] = [str(binding.path), self.dependencies, description.get("variant_selection")]
             self.path = self.root/(_digest(context) + ".zip")
+            manifest = None
             if self.path.exists():
                 try:
                     self.reader = ZipFile(self.path)
@@ -201,6 +215,7 @@ class GeometryCache:
                         raise ValueError("Oversized cache manifest")
                     manifest = json.loads(self.reader.read("manifest.json"))
                     if (manifest["format"] != _FORMAT or not isinstance(manifest["bodies"], dict)
+                            or not all(isinstance(v, dict) for v in manifest["bodies"].values())
                             or not isinstance(manifest["inputs"], dict)
                             or not isinstance(manifest["roots"], list)
                             or any(not isinstance(p, str) or not Path(p).is_absolute() for p in manifest["roots"])):
@@ -220,10 +235,22 @@ class GeometryCache:
                 self.stats["status"] = "inputs_changed"
                 self.previous = {}
                 return
-            if manifest is None or manifest["inputs"] != self.inputs:
+            if self.design and self.inputs[str(binding.path)][1] != binding.sha:
+                self.stats["status"] = "inputs_changed"
                 self.previous = {}
-            if self.previous:
-                os.utime(self.path, None)
+                return
+            if manifest is None:
+                self.previous = {}
+            elif self.design:
+                path = str(binding.path)
+                changed = {k for k in self.inputs.keys() | manifest["inputs"].keys()
+                           if k not in self.inputs or k not in manifest["inputs"]
+                           or self.inputs[k] != manifest["inputs"][k]}
+                if changed - {path}:
+                    self.previous = {}
+                self.cross_revision = bool(changed) or manifest.get("revision") != self.revision or read_only
+            elif manifest["inputs"] != self.inputs:
+                self.previous = {}
         except Exception:
             self.stats["status"] = "unavailable"
             self.previous = {}
@@ -256,35 +283,54 @@ class GeometryCache:
     def body(self, key, build):
         if self.stats["status"] in _INACTIVE or self.path is None:
             return build()
-        record = self.previous.get(key)
+        from . import incremental
+        part = getattr(build, "__self__", None)
+        recipe = incremental.signature(part) if self.design else None
+        decision = incremental.decide(self, key, recipe)
+        action, reason, _ = decision
+        record = self.previous.get(key) if action == "reuse" else None
         model = None
         if record is not None:
             try:
                 with measure("cache_read", key):
-                    filename = sha256(key.encode()).hexdigest() + ".brep"
-                    info = self.reader.getinfo(filename)
-                    if info.file_size != record["bytes"] or info.file_size > self.max_bytes:
-                        raise ValueError("Invalid cached body size")
-                    data = self.reader.read(filename)
-                    if sha256(data).hexdigest() != record["sha256"]:
-                        raise ValueError("Cached body checksum changed")
+                    data = self._read(key, record)
                     model = self._with_display(record, lambda: self._checked_body(data, record))
                 self.stats["hits"] += 1
                 self.stats["bytes_read"] += len(data)
                 self.records[key] = record
+                if self.design:
+                    self.stats["decisions"][key] = dict(action="reuse", reason=reason)
+                    if recipe:
+                        incremental.retain(self, key, recipe, len(recipe["features"]))
                 return model
             except Exception:
                 # Importing damaged native data can raise several OCP exception
                 # types. Cache failures must not replace the real builder error.
                 self.stats["corruptions"] += 1
-                model = None
-        if model is None:
-            self.stats["misses"] += 1
+                decision = ("build", "invalid cached body", 0)
+        self.stats["misses"] += 1
+        if self.design:
+            self.stats["decisions"][key] = dict(action="build", reason=decision[1])
+        if recipe and recipe["features"]:
+            model = incremental.build_features(self, key, part, recipe, decision)
+        else:
             model = build()
         self._store(key, model)
+        if recipe and key in self.records:
+            self.records[key]["recipe"] = recipe
         if key in self.records:
             return self._with_display(self.records[key], lambda: model)
         return model
+
+    def _read(self, key, record):
+        filename = sha256(key.encode()).hexdigest() + ".brep"
+        info = self.reader.getinfo(filename)
+        if info.file_size != record["bytes"] or info.file_size > self.max_bytes:
+            raise ValueError("Invalid cached body size")
+        data = self.reader.read(filename)
+        if sha256(data).hexdigest() != record["sha256"]:
+            raise ValueError("Cached body checksum changed")
+        return data
 
     @staticmethod
     def _checked_body(data, record):
@@ -301,7 +347,7 @@ class GeometryCache:
             return fallback()
         return self.display.body(record, self._checked_body, fallback)
 
-    def _store(self, key, model):
+    def _store(self, key, model, *, prefix=None):
         if not isinstance(model, cq.Shape):
             self.stats["uncacheable"] += 1
             return
@@ -311,6 +357,16 @@ class GeometryCache:
                 if not model.exportBin(data):
                     raise ValueError("Native export failed")
                 data = data.getvalue()
+                record = {"bytes": len(data), "sha256": sha256(data).hexdigest(),
+                          "volume": model.Volume(), "solids": len(model.Solids())}
+                if self.read_only:
+                    self.records[key] = record
+                    return
+                if prefix is not None:
+                    if self.stats["bytes_written"] + len(data) > self.max_bytes // 4:
+                        return
+                    record["prefix"] = prefix
+                    self.stats["checkpoints_saved"] += 1
                 if self.stats["bytes_written"] + len(data) > self.max_bytes:
                     self.stats["status"] = "unavailable"
                     return
@@ -321,8 +377,7 @@ class GeometryCache:
                     self.writer = ZipFile(self.temporary, "w", compression=ZIP_STORED)
                 filename = sha256(key.encode()).hexdigest() + ".brep"
                 self.writer.writestr(filename, data)
-                self.records[key] = {"bytes": len(data), "sha256": sha256(data).hexdigest(),
-                                     "volume": model.Volume(), "solids": len(model.Solids())}
+                self.records[key] = record
                 self.stats["writes"] += 1
                 self.stats["bytes_written"] += len(data)
         except Exception:
@@ -347,11 +402,10 @@ class GeometryCache:
                     for key, record in self.records.items():
                         filename = sha256(key.encode()).hexdigest() + ".brep"
                         if filename not in written:
-                            data = self.reader.read(filename)
-                            if sha256(data).hexdigest() != record["sha256"]:
-                                raise ValueError("Cache changed during repair")
+                            data = self._read(key, record)
                             self.writer.writestr(filename, data)
-                    manifest = {"format": _FORMAT, "roots": roots, "inputs": inputs, "bodies": self.records}
+                    manifest = {"format": _FORMAT, "roots": roots, "inputs": inputs, "bodies": self.records,
+                                "revision": getattr(self, "revision", None)}
                     self.writer.writestr("manifest.json", _json(manifest))
                     self.writer.close()
                     self.writer = None
@@ -363,11 +417,14 @@ class GeometryCache:
                         return
                     os.replace(self.temporary, self.path)
                     self.temporary = None
+                elif self.previous and not self.read_only:
+                    os.utime(self.path, None)
                 try:
                     self.display.finish()
                 except Exception:
                     self.display.stats["unavailable"] = True
-                self._prune()
+                if not self.read_only:
+                    self._prune()
                 self.stats["status"] = "warm" if self.stats["hits"] and not self.stats["misses"] else (
                     "partial" if self.stats["hits"] else "cold")
         except Exception:

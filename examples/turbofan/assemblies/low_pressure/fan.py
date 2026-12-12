@@ -1,6 +1,6 @@
 """The refined fan's measured drawing sections, local to its blade plane."""
 
-from functools import lru_cache, partial
+from functools import lru_cache
 
 import cadquery as cq
 import cadkit as ck
@@ -47,7 +47,7 @@ def make_fan(dimensions: Dimensions, fit: ShaftFit) -> ck.Part:
         raise ValueError("The fan's keyed bore must leave material in its hub")
     return ck.Part(
         "fan",
-        body=partial(fan_blank, dimensions),
+        body=ck.recipe(fan_blank, dimensions),
         manufacture=ck.FDM("PLA", print_rotation=(0, 90, 0)),
         group="LP spool",
         description=f"{dimensions.fan_blade_count} swept blades with a broad chord and rounded tips",

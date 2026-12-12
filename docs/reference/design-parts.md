@@ -114,3 +114,74 @@ corners = ck.PointPattern(((-20, -12), (20, -12), (20, 12), (-20, 12)))
       heading_level: 3
       members:
         - points
+
+## Incremental design inputs
+
+Use `ck.design_project(factory, file, **scopes)` to make typed dimensions
+editable from [Design review](desktop.md#design-review) and MCP. Start with a
+UTF-8 file named `sizes.cadkit.json` containing `{}` next to this module.
+Commit the file with the project. Each key overrides one field on one named
+instance. A change to `left.bore` leaves `right.bore` at its own value.
+
+```python
+from dataclasses import dataclass
+from pathlib import Path
+import cadquery as cq
+import cadkit as ck
+
+
+@dataclass(frozen=True, kw_only=True)
+class Block(ck.Dimensions):
+    width: float = ck.input(24.0, unit="mm", gt=12)
+    bore: float = ck.input(4.0, unit="mm", gt=0, lt=10)
+
+
+def blank(width):
+    return cq.Solid.makeBox(width, 12, 5)
+
+
+def model(*, left, right):
+    assembly = ck.Assembly("pair")
+    for label, size, x in (("left", left, 0), ("right", right, left.width + 8)):
+        part = ck.Part(
+            label,
+            body=ck.recipe(blank, size.width),
+            manufacture=ck.FDM("PLA"),
+            features={"bore": ck.Hole(size.bore, 5, ck.Frame((6, 6, 0)), through=True)},
+        )
+        assembly.fix(assembly.add(label, part), at=ck.Frame((x, 0, 0)))
+    return assembly.as_project(parameters=(
+        *left.parameters(scope="left"), *right.parameters(scope="right"),
+    ))
+
+
+PROJECT = ck.design_project(
+    model, Path(__file__).with_name("sizes.cadkit.json"), left=Block(), right=Block()
+)
+```
+
+The factory must return a fresh `Assembly.as_project()`. Scopes are Python
+keyword names. For a variant project, call `design_project` **inside** its
+variant builder so the selected variant and declared dependency files follow
+the trial. Each override must pass the field's type, bounds and the enclosing
+`Dimensions.validate()`. Floats accept integers. Use finite numbers, booleans
+and strings. Inputs use their declared units. `parameters()` remains optional
+metadata. Binding is explicit even when parameter labels differ from scope names.
+
+A **recipe** is a promise of determinism. Pass a named module-level function
+and all geometry arguments directly. Scalars, tuples and frozen dataclasses
+are supported, including nested immutable fields. Functions memoized with
+`functools.lru_cache` work. Prefer the few scalar inputs the body uses.
+Passing the whole `Block` would invalidate the blank when only the bore changed.
+Never read editable values from globals, closures or the JSON file inside a
+recipe. Keep project code free of side effects. Declare any other files through
+`Variants(dependencies=...)`. Use a regular body callable when those conditions
+cannot be met. It will rebuild for typed edits.
+
+The worker compares local recipes independently of occurrence locations.
+Changing the left width rebuilds its blank and moves the right block. Changing
+only the bore can restart from the saved blank. Built-in features are compared
+in order, including names and datums. Later operations run again. Custom
+features and finalizers use the ordinary build path. CLI and fabrication
+exports always evaluate the edited model using the saved values. See
+[cache behavior](../contributing/performance.md#persistent-native-geometry).

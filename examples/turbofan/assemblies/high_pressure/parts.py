@@ -1,7 +1,6 @@
 """Public HP sleeve and rotor definitions, all with local shaft-axis datums."""
 
 from dataclasses import dataclass
-from functools import partial
 
 import cadkit as ck
 
@@ -33,7 +32,7 @@ def make_parts(
         raise ValueError("The concentric shaft bore must leave material under the sleeve's flat")
     sleeve = ck.Part(
         "hp-shaft-sleeve",
-        body=partial(d_shaft, fit.shaft_radius, fit.shaft_flat, SLEEVE_LENGTH),
+        body=ck.recipe(d_shaft, fit.shaft_radius, fit.shaft_flat, SLEEVE_LENGTH),
         manufacture=ck.FDM("PLA", print_rotation=(0, 90, 0)),
         group="HP spool",
         description="Concentric D-shaped sleeve with a circular LP-shaft passage",

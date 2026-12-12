@@ -247,3 +247,19 @@
   background: var(--accent);
   filter: brightness(1.08);
 }
+.rebuild-decisions {
+  margin: 8px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rebuild-decisions summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.rebuild-decisions[open] {
+  max-height: 190px;
+  overflow: auto;
+}
+.rebuild-decisions div {
+  padding-top: 4px;
+}

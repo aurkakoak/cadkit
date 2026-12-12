@@ -7,7 +7,7 @@ design decisions, parts own local geometry, and assembly connections own motion.
 
 ## Open and build
 
-Run this example with CadKit 0.6.0 or later.
+Run this example with CadKit 0.16.0 or later.
 Prepare and activate a Python environment with the desktop extra, following
 the [installation guide](../../docs/how-to/install.md). Copy this entire
 `turbofan/` folder into your model directory and run these commands from the
@@ -37,6 +37,16 @@ The named views `lp-45deg`, `hp-30deg` and `spools-turned` turn the indicated
 spools. The fan, two LP compressor stages and two LP turbine stages follow the
 LP shaft. Three HP compressor stages and the HP turbine follow the concentric
 sleeve. The housing and stand stay fixed.
+
+## Try an incremental edit
+
+Open **Design review → Proposals → New**. Select `dimensions.cadkit.json`.
+Change `hp_fit.radial_clearance` to 0.30 mm and choose **Plan**. A warm
+cache lets the four HP rotors resume at the shaft bore with the LP spool
+unchanged. Alternatively, change `engine.axis_height` to 111 mm. Both
+saddles rebuild while most of the engine moves as one assembly.
+Choose **Build** to compare a named proposal. **Apply** saves only scoped
+overrides, shared by both entry points. Restore `{}` to use all defaults.
 
 ## Find the decision you want to change
 

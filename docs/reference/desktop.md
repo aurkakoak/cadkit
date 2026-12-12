@@ -107,7 +107,8 @@ resolves the nearest native entity. Inspect the outline at ambiguous boundaries.
 | `save_requirement` | `revision`, `rule`, optional `replace` | Save a named test or explicitly update one. |
 | `remove_requirement` | `revision`, `name` | Delete one named test. |
 | `check_requirements` | `revision` | Reload the project file and recalculate readings. |
-| `design_inputs` | `revision` | Read available numeric literals by module and the current variant options. |
+| `design_inputs` | `revision` | Read scoped typed inputs with units, bounds and current values, numeric module literals and variants. |
+| `plan_design` | `revision`, typed `file`, `values` | Predict local builds, restarts, reuse and occurrence moves without building a scene or saving a proposal. |
 | `propose_design` | `revision`, `name` and one of `file` with `values`, `selection` or `combine` | Build an alternative in a separate Python worker. Return its ID, changed components, installed volume by material and requirement readings. |
 | `compare_proposals` | `revision`, `id`, optional `against` | Compare with the live model or another proposal, with linked navigation. |
 | `discard_proposal` | `revision`, `id` | Discard the calling agent's proposal. |
@@ -136,19 +137,37 @@ Check `get_state.review.error` for file errors and `review.results` for readings
 Selecting a gap rule reopens its limiting sample. A sampled path can miss
 interference between positions. These checks are independent of export validation.
 
-In **Proposals**, choose **New** to try up to 32 uppercase numeric literals
-from a single imported project module or switch named variants. The app runs
-the same trusted project code in a separate process with the same filesystem
+In **Proposals**, choose **New** to try up to 32 inputs from a single
+[typed design file](design-parts.md#incremental-design-inputs), uppercase
+numeric literals from one Python module, or a variant selection. For a typed
+file use **Plan** before **Build**. MCP clients can send the following to
+`plan_design` for the TF-300 example, substituting the current revision and
+the file returned by `design_inputs`.
+
+```json
+{"revision":"…","file":"turbofan/dimensions.cadkit.json","values":{"hp_fit.radial_clearance":0.3}}
+```
+
+Add a `name` for `propose_design`. The plan and the proposal's actual `rebuild`
+return `build`, `resume` and `reuse` lists keyed by first occurrence or hardware
+ID, plus `definitions` with reasons and the restart feature. `moved` lists
+occurrences with changed frames and can overlap a rebuild. A missing or
+damaged cache may require extra work. Plans do not validate fit or run geometry
+checks. A typed trial reads the existing cache and keeps new geometry private.
+The proposal also reports worker time in seconds and cache status.
+
+The app runs the same trusted project code in a separate process with the same filesystem
 access. Keep project builders free of side effects. There can be two concurrent
 builds and six proposals. Change the left comparison to another proposal or
 choose **Overlay**. **Combine** builds a fresh proposal for compatible edits
 to the same file. Volume totals cover installed manufactured occurrences,
 excluding purchased parts. Slicing may give different material usage.
 
-**Apply** requires desktop confirmation. Dimension changes update only the
-reviewed literals after checking the original file digest. Variant changes
+**Apply** requires desktop confirmation. After checking the source and file digest, a typed proposal merges the
+reviewed values into its project-local `*.cadkit.json` file atomically. Python
+literal proposals edit only their reviewed literals. Variant changes
 switch the active choices. A new build, a requirement edit or closing the
-project clears proposals. Only the requirements persist across sessions.
+project clears proposals. Saved values and requirements persist across sessions.
 
 ## Fit probes
 

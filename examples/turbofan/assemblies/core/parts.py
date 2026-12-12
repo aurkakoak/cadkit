@@ -1,7 +1,6 @@
 """Stationary manufactured parts, with geometry local to each leading face."""
 
 from dataclasses import dataclass
-from functools import partial
 
 import cadkit as ck
 
@@ -44,7 +43,7 @@ class CoreParts:
 def make_parts(lp_fit: ShaftFit, hp_fit: ShaftFit) -> CoreParts:
     liner = ck.Part(
         "core-cutaway",
-        body=partial(liner_body, CORE_LINER),
+        body=ck.recipe(liner_body, CORE_LINER),
         manufacture=ck.FDM("PLA", print_rotation=(90, 0, 0)),
         group="Static core",
         ports={"axis": axis_frame()},
@@ -52,7 +51,7 @@ def make_parts(lp_fit: ShaftFit, hp_fit: ShaftFit) -> CoreParts:
     )
     combustor = ck.Part(
         "combustor-liner",
-        body=partial(
+        body=ck.recipe(
             combustor_body,
             COMBUSTOR_SECTION,
             COMBUSTOR_DETAILS,
@@ -66,7 +65,7 @@ def make_parts(lp_fit: ShaftFit, hp_fit: ShaftFit) -> CoreParts:
     )
     front_bearing = ck.Part(
         FRONT_BEARING.name,
-        body=partial(bearing_blank, FRONT_BEARING, lp_fit),
+        body=ck.recipe(bearing_blank, FRONT_BEARING, lp_fit.bearing_radius),
         manufacture=ck.FDM("PLA", print_rotation=(0, 90, 0)),
         group="Static core",
         features={
@@ -81,7 +80,7 @@ def make_parts(lp_fit: ShaftFit, hp_fit: ShaftFit) -> CoreParts:
     )
     rear_bearing = ck.Part(
         REAR_BEARING.name,
-        body=partial(bearing_blank, REAR_BEARING, lp_fit),
+        body=ck.recipe(bearing_blank, REAR_BEARING, lp_fit.bearing_radius),
         manufacture=ck.FDM("PLA", print_rotation=(0, 90, 0)),
         group="Static core",
         features={
@@ -96,7 +95,7 @@ def make_parts(lp_fit: ShaftFit, hp_fit: ShaftFit) -> CoreParts:
     )
     hp_front_bearing = ck.Part(
         HP_FRONT_BEARING.name,
-        body=partial(bearing_blank, HP_FRONT_BEARING, hp_fit),
+        body=ck.recipe(bearing_blank, HP_FRONT_BEARING, hp_fit.bearing_radius),
         manufacture=ck.FDM("PLA", print_rotation=(0, 90, 0)),
         group="Static core",
         features={
@@ -111,7 +110,7 @@ def make_parts(lp_fit: ShaftFit, hp_fit: ShaftFit) -> CoreParts:
     )
     hp_rear_bearing = ck.Part(
         HP_REAR_BEARING.name,
-        body=partial(bearing_blank, HP_REAR_BEARING, hp_fit),
+        body=ck.recipe(bearing_blank, HP_REAR_BEARING, hp_fit.bearing_radius),
         manufacture=ck.FDM("PLA", print_rotation=(0, 90, 0)),
         group="Static core",
         features={
@@ -126,7 +125,7 @@ def make_parts(lp_fit: ShaftFit, hp_fit: ShaftFit) -> CoreParts:
     )
     front_support = ck.Part(
         "front-bypass-support",
-        body=partial(
+        body=ck.recipe(
             front_support_body,
             FRONT_SUPPORT,
             CORE_LINER,
@@ -139,7 +138,7 @@ def make_parts(lp_fit: ShaftFit, hp_fit: ShaftFit) -> CoreParts:
     )
     rear_support = ck.Part(
         "rear-bypass-support",
-        body=partial(
+        body=ck.recipe(
             rear_support_body,
             REAR_SUPPORT,
             CORE_LINER,
@@ -155,7 +154,7 @@ def make_parts(lp_fit: ShaftFit, hp_fit: ShaftFit) -> CoreParts:
             row,
             ck.Part(
                 row.name,
-                body=partial(guide_body, row, hp_fit),
+                body=ck.recipe(guide_body, row, hp_fit.shaft_radius),
                 manufacture=ck.FDM("PLA", print_rotation=(0, 90, 0)),
                 group="Static core",
                 ports={"axis": axis_frame()},
