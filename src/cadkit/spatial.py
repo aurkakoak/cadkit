@@ -1,10 +1,12 @@
 """Revision-local references to installed native topology, in world millimetres."""
 
 import inspect
+from functools import partial
 from math import acos, degrees, dist, isfinite
 
 import cadquery as cq
 from OCP.Bnd import Bnd_Box
+from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepBndLib import BRepBndLib
 
 from .design.frames import Frame, PolarPattern
@@ -17,6 +19,8 @@ def _source(project, info):
     if part is None:
         return None
     builder = getattr(getattr(part, "definition", None), "body", part.builder)
+    while isinstance(builder, partial):
+        builder = builder.func
     try:
         return {
             "file": inspect.getsourcefile(builder),
@@ -64,6 +68,12 @@ def _sites(info, record):
     return matches
 
 
+def _cylinder(face):
+    # A trimmed surface may wrap the cylinder. The adaptor resolves its
+    # basis surface and applies the installed face's location.
+    return BRepAdaptor_Surface(face.wrapped).Cylinder()
+
+
 def _record(item, ref, info, near=None):
     center = item.Center()
     data = dict(ref=ref, part=info["part"], type=item.geomType(), center=center.toTuple())
@@ -76,7 +86,7 @@ def _record(item, ref, info, near=None):
                 cq.Vector(*near) if near is not None else center
             ).toTuple()
         if data["type"] == "CYLINDER":
-            surface = item._geomAdaptor()
+            surface = _cylinder(item)
             axis = surface.Axis()
             vector = cq.Vector(*axis.Direction().Coord())
             origin = cq.Vector(*axis.Location().Coord())
@@ -136,7 +146,7 @@ def query(session, id, kind, geometry=None, radius=None, offset=0, limit=25):
         if radius is not None:
             if item.geomType() not in ("CIRCLE", "CYLINDER"):
                 continue
-            actual = item.radius() if kind == "edge" else item._geomAdaptor().Radius()
+            actual = item.radius() if kind == "edge" else _cylinder(item).Radius()
             if abs(actual - radius) > 1e-5:
                 continue
         if offset <= total < offset + limit:

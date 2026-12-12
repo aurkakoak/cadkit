@@ -197,7 +197,9 @@ export function fitOverlay(
     source?.updateWorldMatrix(true, true);
     source?.traverse((object) => {
       const mesh = object as Mesh;
-      if (!mesh.isMesh) return;
+      // Wide edges extend Mesh, but their shader expands a template quad.
+      // Copying it with a solid material leaves a stray patch in the preview.
+      if (!mesh.isMesh || "isLineSegments2" in mesh) return;
       const copy = new Mesh(mesh.geometry, ghost);
       copy.applyMatrix4(mesh.matrixWorld);
       copy.position.add(new Vector3(...offset));

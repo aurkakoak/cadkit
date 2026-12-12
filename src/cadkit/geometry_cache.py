@@ -24,7 +24,9 @@ import cadquery as cq
 from .performance import measure
 
 _active = ContextVar("cadkit_geometry_cache", default=None)
-_FORMAT = 1
+# Binary BREP preserves curve parameters. Text round-trips can change the
+# tessellation and flag an unchanged component as modified on a cache hit.
+_FORMAT = 2
 _IGNORED = {".git", ".cadkit", ".cache", ".venv", "venv", "node_modules", "__pycache__", "build", "dist"}
 _INACTIVE = {"unavailable", "inputs_changed", "unsupported"}
 _LAUNCH_ENV = {"DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN", "GIO_LAUNCHED_DESKTOP_FILE_PID",
@@ -250,7 +252,7 @@ class GeometryCache:
                     data = self.reader.read(filename)
                     if sha256(data).hexdigest() != record["sha256"]:
                         raise ValueError("Cached body checksum changed")
-                    model = cq.Shape.importBrep(BytesIO(data))
+                    model = cq.Shape.importBin(BytesIO(data))
                     volume = model.Volume()
                     if (not model.isValid() or record["solids"] < 1 or len(model.Solids()) != record["solids"]
                             or not math.isfinite(volume)
@@ -278,7 +280,7 @@ class GeometryCache:
         try:
             with measure("cache_write", key):
                 data = BytesIO()
-                if not model.exportBrep(data):
+                if not model.exportBin(data):
                     raise ValueError("Native export failed")
                 data = data.getvalue()
                 if self.stats["bytes_written"] + len(data) > self.max_bytes:
