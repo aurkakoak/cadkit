@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/aurkakoak/cadkit/compare/v0.11.0...v0.14.0) (2026-12-12)
+
+
+### Features
+
+* add native geometry selection, saved requirements and design proposals ([33d2bcd](https://github.com/aurkakoak/cadkit/commit/33d2bcd100210559a8e560d7585c994fff8ada8d))
+
 ## [0.11.0](https://github.com/aurkakoak/cadkit/compare/v0.10.0...v0.11.0) (2026-12-12)
 
 
