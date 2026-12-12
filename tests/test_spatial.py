@@ -1,6 +1,12 @@
 import json
+from functools import partial
+from math import pi
+
 import cadquery as cq
 import pytest
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+from OCP.Geom import Geom_CylindricalSurface, Geom_RectangularTrimmedSurface
+from OCP.gp import gp_Ax3
 
 import cadkit as ck
 from cadkit.cli import main
@@ -60,6 +66,37 @@ def test_native_selection_resolves_sites_and_distinguishes_surface_from_axis():
         session.select_geometry("old", [edge["ref"]])
     with pytest.raises(ValueError, match="index"):
         session.select_geometry(revision, [dict(id=id, kind="edge", index=-1)])
+
+
+def test_trimmed_cylinder_resolves_installed_axis_and_named_site():
+    session = fixture()
+    session.scene()
+    id = "/holder/plate1"
+    # A trimmed patch has an off-axis centre and no Axis/Radius methods of its own.
+    patch = Geom_RectangularTrimmedSurface(Geom_CylindricalSurface(gp_Ax3(), 2), 0, pi, 0, 4)
+    face = cq.Face(BRepBuilderAPI_MakeFace(patch, 1e-7).Face())
+    session.models[id] = face.moved(cq.Location((30, 3, 3)))
+    result = session.query_geometry(session.revision, id=id, kind="face", radius=2)
+    [entity] = result["entities"]
+    assert entity["feature_matches"][0]["site"] == 0
+    assert session.query_geometry(session.revision, id=id, kind="face", radius=3)["total"] == 0
+    [selected] = session.select_geometry(session.revision, [entity["ref"]])["entities"]
+    assert selected["radius_mm"] == pytest.approx(2)
+    assert selected["axis_point"] == pytest.approx([30, 3, 5])
+    assert selected["axis"] == pytest.approx([0, 0, 1])
+
+
+def test_partial_body_links_to_the_bound_builder():
+    def make_plate(width):
+        return cq.Workplane("XY").box(width, 20, 4).val()
+
+    part = ck.Part("plate", partial(make_plate, width=30), ck.FDM("PETG"))
+    assembly = ck.Assembly("holder")
+    assembly.fix(assembly.add("plate", part))
+    session = Session(assembly.as_project())
+    source = session.query_geometry(session.revision, id="/holder/plate", kind="face")["source"]
+    assert source["file"] == __file__
+    assert source["symbol"] == make_plate.__qualname__
 
 
 def test_requirements_cli_and_worker_agree_and_overlap_fails_zero(tmp_path, monkeypatch, capsys):
