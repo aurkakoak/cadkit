@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/aurkakoak/cadkit/compare/v0.15.1...v0.16.0) (2026-12-12)
+
+
+### Features
+
+* add incremental geometry, feature checkpoints and isolated design trials ([#15](https://github.com/aurkakoak/cadkit/issues/15)) ([888ba2a](https://github.com/aurkakoak/cadkit/commit/888ba2a8c3724de12c1025f5c7da6e9d74497f5e))
+
 ## [0.15.1](https://github.com/aurkakoak/cadkit/compare/v0.15.0...v0.15.1) (2026-12-12)
 
 
