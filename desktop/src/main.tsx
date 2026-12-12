@@ -31,6 +31,7 @@ import {
   Link2,
   Nut,
   ShieldCheck,
+  GitCompareArrows,
   AlertTriangle,
   Home,
   FolderOpen,
@@ -42,7 +43,16 @@ import "./style.css";
 import { MotionPlayer } from "./motion";
 import { GuidePanel } from "./GuidePanel";
 import { guideHidden } from "./guides";
-import type { Vector } from "./types";
+import type {
+  Vector,
+  PickMode,
+  GeometrySelection,
+  Review,
+  Rule,
+} from "./types";
+import { compactSelection } from "./selection";
+import { ReviewDialog } from "./ReviewDialog";
+import "./review.css";
 import { RenderPanel } from "./RenderPanel";
 import { SlicerPanel } from "./SlicerPanel";
 import { HomeScreen, ProjectOpener } from "./HomeScreen";
@@ -368,6 +378,18 @@ function ProjectWorkbench({
   }, [activeGuide, motionPlayer]);
   const previewActive = offsets.size > 0 || motionActive || !!activeGuide;
   const [partName, setPartName] = useState<string | null>(null);
+  const [pickMode, setPickMode] = useState<PickMode>("object");
+  const [geometry, setGeometry] = useState<GeometrySelection | null>(null);
+  const sequence = useRef(0);
+  const clearGeometry = () => {
+    sequence.current++;
+    setGeometry(null);
+  };
+  const [review, setReview] = useState<Review | null>(null);
+  const [reviewView, setReviewView] = useState<{
+    id?: string;
+    against?: string;
+  } | null>(null);
   const [fitProbe, setFitProbe] = useState<FitProbe | null>(null);
   const [measurement, setMeasurement] = useState<Measurement | null>(null);
   const [measuring, setMeasuring] = useState(false);
@@ -495,6 +517,9 @@ function ProjectWorkbench({
     currentRevision.current = next.revision;
     sceneRef.current = next;
     setScene(next);
+    clearGeometry();
+    setReview(next.review ?? null);
+    setReviewView(null);
     setFitProbe(null);
     if (prevScene) {
       const effectiveBaseline =
@@ -580,6 +605,11 @@ function ProjectWorkbench({
       )
         return;
       if (event.type === "scene") acceptScene(event.scene);
+      if (
+        event.type === "review" &&
+        currentRevision.current === event.review.revision
+      )
+        setReview(event.review);
       if (event.type === "status") setStatus(event);
       if (event.type === "agents") {
         if (event.agents.length) setAgentSeen(true);
@@ -720,7 +750,49 @@ function ProjectWorkbench({
     resetHardwarePreview();
     motionPlayer?.reset();
   };
+  const canPick = !previewActive && compareMode === "off" && !sectionView;
+  const pickGeometry = async (id: string, near: Vector, multiple: boolean) => {
+    if (!scene || !canPick || pickMode === "object") return;
+    const request = ++sequence.current;
+    const targets: object[] = [];
+    if (multiple && geometry) {
+      const first = geometry.entities.at(-1)!;
+      targets.push(
+        first.point
+          ? { id: first.ref.id, kind: first.ref.kind, near: first.point }
+          : first.ref,
+      );
+    }
+    targets.push({ id, kind: pickMode, near });
+    try {
+      const selection: GeometrySelection = await window.cadkit.design(
+        "select_geometry",
+        { revision: scene.revision, targets },
+      );
+      if (
+        request !== sequence.current ||
+        selection.revision !== currentRevision.current
+      )
+        return;
+      setGeometry(selection);
+      setFitProbe(null);
+      void window.cadkit.recordUserAction({
+        type: "geometry_selection",
+        selection: compactSelection(selection),
+      });
+    } catch (error) {
+      if (request === sequence.current) setNotice(String(error));
+    }
+  };
+  const saveRule = async (rule: Rule) => {
+    await window.cadkit.design("save_requirement", {
+      revision: scene?.revision,
+      rule,
+    });
+    setNotice("Requirement saved");
+  };
   const pick = (id: string, multiple = false) => {
+    clearGeometry();
     setSelectedConnection(null);
     setContextView("selection");
     setBackTarget(null);
@@ -777,6 +849,8 @@ function ProjectWorkbench({
         hidden.size ||
         highlights.ids.length ||
         annotations.length ||
+        geometry ||
+        reviewView ||
         fitProbe ||
         previewActive ||
         compareMode !== "off")
@@ -917,6 +991,8 @@ function ProjectWorkbench({
   };
 
   const uiState = () => ({
+    geometrySelection: canPick ? compactSelection(geometry) : null,
+    reviewView,
     revision: scene?.revision,
     theme,
     selected,
@@ -1049,7 +1125,8 @@ function ProjectWorkbench({
   };
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || (reviewView && event.key !== "Escape"))
+        return;
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -1061,6 +1138,15 @@ function ProjectWorkbench({
         return;
       if (editingAnnotation || renderOpen || printParts || exportReview) return;
       if (event.key === "Escape") {
+        if (reviewView) {
+          event.preventDefault();
+          setReviewView(null);
+          return;
+        }
+        if (geometry) {
+          clearGeometry();
+          return;
+        }
         if (activityOpen) {
           setActivityOpen(false);
           return;
@@ -1146,6 +1232,8 @@ function ProjectWorkbench({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     activityOpen,
+    geometry,
+    reviewView,
     presence.length,
     editingAnnotation,
     renderOpen,
@@ -1384,11 +1472,27 @@ function ProjectWorkbench({
         },
         diff: serializeDiffForState(rawDiff),
       };
+    } else if (method === "show_proposals") {
+      flushSync(() =>
+        setReviewView({ id: params.id, against: params.against }),
+      );
+    } else if (method === "show_geometry") {
+      if (!canPick) throw new Error("Return to the installed 3D view");
+      sequence.current++;
+      flushSync(() => {
+        setFitProbe(null);
+        setGeometry(params);
+        dispatchVisibility({
+          type: "show",
+          ids: params.entities.map((e: { ref: { id: string } }) => e.ref.id),
+        });
+      });
     } else if (method === "show_fit_probe") {
       if (previewActive || compareMode !== "off" || sectionView)
         throw new Error(
           "Return to the installed 3D view before showing a fit probe",
         );
+      clearGeometry();
       flushSync(() => setFitProbe({ ...params, index: params.worst }));
     } else if (method === "clear_fit_probe") {
       flushSync(() => setFitProbe(null));
@@ -1780,6 +1884,43 @@ function ProjectWorkbench({
   );
   return (
     <div className="app-shell">
+      {scene && review && reviewView && (
+        <ReviewDialog
+          scene={scene}
+          review={review}
+          view={reviewView}
+          theme={theme}
+          selected={selected}
+          onClose={() => setReviewView(null)}
+          onView={setReviewView}
+          onInspect={async ({ rule, targets }) => {
+            if (!canPick) throw new Error("Return to the installed 3D view");
+            if (rule.metric === "pitch") {
+              if (!targets) throw new Error("Hole sites unavailable");
+              await window.cadkit.design("select_geometry", {
+                revision: scene.revision,
+                targets,
+                show: true,
+              });
+            } else if (rule.metric === "min_gap") {
+              await window.cadkit.design("probe_fit", {
+                revision: scene.revision,
+                ids: rule.ids,
+                travel: rule.travel,
+                steps: rule.steps,
+                show: true,
+              });
+            } else {
+              if (!scene.components.some((c) => c.id === rule.ids[0]))
+                throw new Error("Component missing");
+              pick(rule.ids[0]);
+              viewportApi.current?.focus(rule.ids);
+            }
+            dispatchVisibility({ type: "show", ids: rule.ids });
+            setReviewView(null);
+          }}
+        />
+      )}
       <header className="app-header">
         <button
           className="icon-button"
@@ -1845,6 +1986,22 @@ function ProjectWorkbench({
           <span className="watch-label" title="Watching source">
             <span className="live-dot" />
           </span>
+          {review && (
+            <button
+              className="icon-button review-toggle"
+              aria-label="Design review"
+              title="Design review"
+              onClick={() => setReviewView({})}
+            >
+              <GitCompareArrows size={17} />
+              {review.error ||
+              review.results.some((r) => r.status !== "pass") ? (
+                <b className="attention">!</b>
+              ) : (
+                !!review.proposals.length && <b>{review.proposals.length}</b>
+              )}
+            </button>
+          )}
           <AgentHeaderControls
             seen={agentSeen}
             agents={agents}
@@ -2264,6 +2421,15 @@ function ProjectWorkbench({
               }
             >
               <Viewport
+                pickMode={canPick ? pickMode : "object"}
+                onMode={(mode) => {
+                  setPickMode(mode);
+                  if (mode === "object") clearGeometry();
+                }}
+                geometry={canPick ? geometry : null}
+                onClearGeometry={clearGeometry}
+                onGeometry={pickGeometry}
+                onSaveProbe={saveRule}
                 fitProbe={
                   previewActive || compareMode !== "off" || sectionView
                     ? null

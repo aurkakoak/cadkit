@@ -18,6 +18,12 @@ For a large project, start with `get_state({"summary":true})`. Find occurrences
 with `get_state({"query":"bearing"})` and narrow the search when `matchCount`
 exceeds 100. Use full state for the tree, mechanics, visibility or diff.
 
+Check `geometrySelection` and recent `geometry_instruction` actions for
+pointed-at faces, edges and written instructions. Check `review` for existing
+requirements and open proposals. [Spatial review](desktop.md#faces-edges-and-spatial-instructions)
+covers native references and [design alternatives](desktop.md#requirements-and-proposals)
+covers saved checks and independent experiments.
+
 ## Share the viewport
 
 Each stdio connection gets an identity. If multiple agents use one connection,
@@ -43,6 +49,9 @@ keep the user's other annotations.
 
 | Need | Tool and behaviour |
 | --- | --- |
+| Inspect specific geometry | `query_geometry` lists native faces and edges. `select_geometry` resolves one or two references and measures installed offsets or pitch. |
+| Keep a clearance or size limit | `save_requirement` persists a named check. Verify `review.results` after each build. |
+| Explore an alternative | `design_inputs` then `propose_design` builds a dimension or variant change separately. Present with `compare_proposals`. |
 | Present findings together | `present_review` upserts target-attached notes, highlights participants and preserves selection and unrelated notes. Default focus reveals and frames participants; `focus:false` preserves camera and visibility. |
 | Inspect a hidden interface or hole alignment | `clip` opens a live stencil-capped 3D cutaway or slice without modifying geometry; `section_view` shows native 2D sections or wireframe projections with shared notes. Read [2D geometry](desktop.md#2d-geometry) for plane conventions and limits. |
 | Compare against the previous build | `compare` toggles instant zero-rebuild `before`, `ghost` (translucent CAD-edge overlay of previous modified/removed parts), or `off`, pins a baseline, or filters `changedOnly`. |

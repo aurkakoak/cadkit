@@ -100,6 +100,21 @@ your selected position. The model stays installed throughout the review.
 Ask the agent to track the probe by name to compare the same clearances
 before and after editing.
 
+## Review alternatives
+
+Choose **Faces**, select a face, then Shift-click another. Type an instruction
+such as “Extend the boss to the second face and keep the mounting holes fixed.”
+The agent can read the instruction, pick coordinates, normals and part source
+location. Use **Edges** for circular rims and hole pitch.
+
+Choose **Save check** on a fit probe to keep the clearance as a requirement.
+Then try asking two agents to explore different dimensions against that same
+requirement. Open **Design review** and choose **Proposals** to compare their
+models, readings and changed inputs. Rotate either side to move both views.
+Use **Combine** for independent changes to the same module. Choose **Apply**
+and confirm to update the project. [Design review](../reference/desktop.md#design-review)
+covers supported inputs, check files and the lifetime of proposals.
+
 ## Give the agent a bounded modelling task
 
 A useful request names the intended change and the checks that matter:

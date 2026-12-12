@@ -3,6 +3,79 @@
 Use the live tool schemas for complete arguments. Read this module when a review
 needs section conventions, coordinate annotations or lifecycle details.
 
+## Faces, edges and spatial instructions
+
+Read `get_state.geometrySelection` and `user.recentActions` before interpreting
+“this face” or “these holes”. The `geometry_instruction` action carries the
+user's text and the selection as it was when they sent it. Compare its revision
+to the live revision. Re-query the geometry after any rebuild or variant switch.
+
+Use `query_geometry` to find faces or edges on one native component. For example,
+on the bracket example, supply the current revision and the plate's installed ID.
+
+```json
+{"revision":"…","id":"/bracket/plate","kind":"face","geometry":"CYLINDER","radius":2.15}
+```
+
+The returned `entities` carry `ref` objects. Pass one or two refs as
+`select_geometry.targets` or use a known world point in mm.
+
+```json
+{"revision":"…","targets":[{"id":"/bracket/plate","kind":"face","near":[-17.85,0,2]},{"id":"/bracket/plate","kind":"face","near":[17.85,0,2]}],"show":true}
+```
+
+Read `axis_distance_mm` for pitch between parallel hole axes and
+`minimum_mm` for the nearest surfaces. On this example they are 40 and
+35.7 mm respectively. For parallel planes, `offset_along_normal_mm` is
+signed along the first face's normal. A point on a boundary can match several
+faces. Verify the returned entity type and coordinates before editing.
+`source` locates the part builder when available. `feature_matches` reports
+geometric matches to declared hole sites. Check the Python definition before
+attributing a face to a modelling operation.
+
+## Requirements and proposals
+
+Read `get_state.review` for saved readings, errors and proposal summaries.
+When asked to keep a fit, save a named component check with `save_requirement`.
+An installed example follows.
+
+```json
+{"revision":"…","rule":{"name":"Carriage gap","metric":"min_gap","ids":["/machine/carriage","/machine/rail"],"limit":0.25}}
+```
+
+For a mounting pattern, use `metric:"pitch"` with two component IDs, a nominal
+`limit` and a `tolerance` in mm. Pass two `sites` such as
+`[{"name":"mount","site":0},{"name":"mount","site":1}]` from the selected
+entities' `feature_matches`. Repeat the ID when both holes belong to the same
+occurrence. The check resolves named sites to fresh cylindrical faces on each
+build. Treat ambiguous matches and nonparallel axes as unverified.
+
+For motion include the original probe's `travel` and `steps` inside the rule.
+Use `max_x`, `max_y`, `max_z` or `max_volume` for a limit on a single installed
+component. Units are mm and mm³. An overlap fails even a zero gap rule.
+Missing or unsupported geometry and nominal envelopes are unverified.
+Check `review.error` before relying on results. `check_requirements` reloads
+the file and repeats the checks. `cadkit --project project:PROJECT requirements`
+runs them without the desktop. Keep the JSON file under `cadkit-requirements/`
+with the model. Editing the rules expires open proposals.
+
+For an alternative, call `design_inputs` first. Pass a returned file and its
+uppercase literal names to `propose_design`. For a variant experiment, pass
+`selection` instead. Use a stable agent identity and the same live revision.
+
+```json
+{"revision":"…","agent":"Weight","name":"Thinner plate","file":"bracket.py","values":{"THICKNESS":5}}
+```
+
+Compare the returned requirements, changed IDs and installed manufactured
+volume by material. This volume excludes purchased components and does not
+estimate sliced filament. Use `compare_proposals` with `id` and optional
+`against` to present two designs. To build a third alternative, pass
+`combine` with compatible proposal IDs from the same module to `propose_design`.
+Only the user applies proposals in the desktop. Use `discard_proposal` for
+your own abandoned proposals. A live rebuild clears all proposals. For edits
+outside the available inputs use ordinary source tools and verify the rebuild.
+
 ## Fit probes
 
 Call `probe_fit` with native component IDs, the installed pose and a current revision.
@@ -32,8 +105,8 @@ the project or cycling through more than eight studies.
 Probe only the explicit participants. The limit is 16 obstacles, 20 steps
 and 64 pair samples in total. This is discrete sampling. A thin obstacle may
 lie entirely between positions. A nominal envelope cannot establish physical
-fit. Check `mechanical_report` for allowed overlaps and use project tests for
-permanent requirements.
+fit. Check `mechanical_report` for allowed overlaps and save a requirement for
+clearances that must survive a rebuild.
 
 ## 2D geometry
 

@@ -37,6 +37,7 @@ project design metadata.
 | --- | --- | --- |
 | `build [PART ...]` | No Parts means `all`; `--group GROUP`; `--output-dir build/cadquery`; `--validation-override REASON` | Validated STL/native STEP plus build manifest, quantities and groups |
 | `check [NAME ...]` | No names means every registered Check; `--output-dir build/checks/clearance-failures` | Check report and failing intersection witnesses |
+| `requirements` | None | JSON readings from the project's [saved requirements](desktop.md#design-review). Exit 0 for all pass, 1 for failed or unverified checks and 2 for missing, empty or invalid input. |
 | `validate-assembly` | `--parts PART ...`; `--no-collision-scan`; `--output build/assembly-validation.json` | Installed mechanics report, optionally scoped to a print set |
 
 `all` selects production Parts. An optional Part can be built by its explicit

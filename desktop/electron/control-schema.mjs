@@ -49,7 +49,116 @@ const validationOverride = z
   .describe(
     "Explicit reason for exporting despite assembly failures; saved with the artifact report. Read mechanical_report first.",
   );
+const label = z.string().trim().min(1).max(80);
+const kind = z.enum(["face", "edge"]);
+const target = z.object({
+  id: z.string().min(1),
+  kind,
+  index: z.number().int().nonnegative().optional(),
+  near: vector.optional(),
+});
+const requirement = z
+  .object({
+    name: label,
+    ids: ids.min(1).max(17),
+    metric: z.enum([
+      "pitch",
+      "min_gap",
+      "max_x",
+      "max_y",
+      "max_z",
+      "max_volume",
+    ]),
+    limit: z.number().finite().nonnegative(),
+    tolerance: z.number().finite().nonnegative().optional(),
+    sites: z
+      .array(
+        z.object({
+          name: z.string().min(1),
+          site: z.number().int().nonnegative(),
+        }),
+      )
+      .length(2)
+      .optional(),
+    travel: vector.optional(),
+    steps: z.number().int().min(1).max(20).optional(),
+  })
+  .strict();
+
 const rawDefinitions = {
+  query_geometry: {
+    description:
+      "List installed native faces or edges for a component. Filter geometry (e.g. PLANE, CYLINDER, CIRCLE, LINE) or radius in mm. Returns zero-based revision-local refs, centres, axes, matching named hole sites and part builder source when available. Feature matches are geometric evidence only.",
+    schema: z.object({
+      revision,
+      id: z.string().min(1),
+      kind,
+      geometry: z.string().optional(),
+      radius: z.number().positive().optional(),
+      offset: z.number().int().nonnegative().default(0),
+      limit: z.number().int().min(1).max(100).default(25),
+    }),
+  },
+  select_geometry: {
+    description:
+      "Resolve one or two native faces/edges by query_geometry ref or {id,kind,near:[x,y,z]} in installed world mm. Returns exact minimum, parallel-axis pitch or signed parallel-plane offset along the first normal where available. show=true highlights in the viewport. Re-query indices after every revision.",
+    schema: z.object({
+      revision,
+      targets: z.array(target).min(1).max(2),
+      show: z.boolean().default(false),
+    }),
+  },
+  check_requirements: {
+    description:
+      "Reload and evaluate project requirements. Returns readings, pass/fail/unverified and available proposals. Sampled travel does not prove continuous clearance.",
+    schema: z.object({ revision }),
+  },
+  save_requirement: {
+    description:
+      "Save a named project check to cadkit-requirements. min_gap uses 2–17 component IDs in probe_fit order, optional travel and steps, and fails any overlap. max_x/y/z limits one installed size in mm, max_volume limits one volume in mm³. For pitch, pass two IDs (can be the same part), two sites [{name,site},…] from feature_matches, limit as nominal axis spacing and tolerance in mm. Replace explicitly. Changing checks clears proposals.",
+    schema: z.object({
+      revision,
+      rule: requirement,
+      replace: z.boolean().default(false),
+    }),
+  },
+  remove_requirement: {
+    description:
+      "Delete a saved project requirement by exact name. Clears proposals.",
+    schema: z.object({ revision, name: label }),
+  },
+  design_inputs: {
+    description:
+      "Find editable uppercase numeric Python literals by project file, plus available variant choices for propose_design.",
+    schema: z.object({ revision }),
+  },
+  propose_design: {
+    description:
+      "Build a named alternative in a separate process. Pass file and values from design_inputs, a variant selection, or combine two compatible dimension proposal IDs. Returns changed components, installed manufactured volume by material and requirement results. Leaves source and view untouched. Expires on live rebuild or requirement edit.",
+    schema: z.object({
+      revision,
+      name: label,
+      file: z.string().optional(),
+      values: z
+        .record(z.string(), z.number().finite().min(-1e12).max(1e12))
+        .optional(),
+      selection: z.record(z.string(), z.string()).optional(),
+      combine: z.array(z.string()).min(2).max(6).optional(),
+    }),
+  },
+  compare_proposals: {
+    description:
+      "Open a linked 3D comparison of a proposal against the live model or another proposal (against). Only the desktop user can apply a proposal.",
+    schema: z.object({
+      revision,
+      id: z.string(),
+      against: z.string().optional(),
+    }),
+  },
+  discard_proposal: {
+    description: "Discard your own unaccepted proposal from this session.",
+    schema: z.object({ revision, id: z.string() }),
+  },
   show_guide: {
     description:
       "Open an assembly guide from get_state.guides. Omit step to show preparation; otherwise use a step ID. CadKit controls visibility, framing and reveal animation. Does not change assembly geometry.",

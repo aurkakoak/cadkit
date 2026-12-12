@@ -217,6 +217,7 @@ export interface BuildPerformance extends Partial<ViewportTimings> {
   activation_seconds?: number;
 }
 export interface Snapshot {
+  review?: Review;
   guides?: AssemblyGuide[];
   revision: string;
   shapes: Shapes | Parameters<typeof decodeInstancedFormat>[0];
@@ -413,6 +414,7 @@ export interface UserFeedbackEntry {
   time: number;
 }
 export type AppEvent =
+  | { type: "review"; review: Review; sessionId?: string }
   | ({ type: "status"; sessionId?: string } & Status)
   | { type: "scene"; scene: Snapshot; sessionId?: string }
   | { type: "render"; job: RenderJob; sessionId?: string }
@@ -482,6 +484,7 @@ declare global {
         scan_collisions?: boolean;
       }): Promise<MechanicalReport>;
       openLink(url: string): Promise<void>;
+      design(method: string, params: object): Promise<any>;
       renderAction(action: string, params?: object): Promise<any>;
       slicerSettings(): Promise<SlicerSettings>;
       saveSlicer(
@@ -617,4 +620,71 @@ export interface MechanicalReport {
 export interface HardwareView {
   mode: "all" | "hidden" | "selected";
   previewProgress: number;
+}
+
+export type PickMode = "object" | "face" | "edge";
+export interface GeometrySelection {
+  revision: string;
+  entities: {
+    ref: { id: string; kind: "face" | "edge"; index: number };
+    type: string;
+    outline: Vector[][];
+    point?: Vector;
+    center: Vector;
+    normal?: Vector;
+    radius_mm?: number;
+    area_mm2?: number;
+    length_mm?: number;
+    source?: { file: string; line: number; symbol: string };
+    feature_matches?: { name: string; site: number }[];
+  }[];
+  points?: [Vector, Vector];
+  minimum_mm?: number;
+  axis_distance_mm?: number;
+  offset_along_normal_mm?: number;
+}
+export interface Rule {
+  name: string;
+  ids: string[];
+  sites?: { name: string; site: number }[];
+  tolerance?: number;
+  metric: "pitch" | "min_gap" | "max_x" | "max_y" | "max_z" | "max_volume";
+  limit: number;
+  travel?: Vector;
+  steps?: number;
+}
+export interface Reading {
+  targets?: GeometrySelection["entities"][number]["ref"][];
+  rule: Rule;
+  status: "pass" | "fail" | "unverified";
+  value?: number;
+  reason?: string;
+  kind?: string;
+  overlap_mm3?: number;
+  before?: { value?: number; status: string };
+}
+export interface Proposal {
+  id: string;
+  name: string;
+  revision: string;
+  author: string;
+  file?: string;
+  changes: {
+    name: string;
+    before: string | number;
+    after: string | number;
+    line?: number;
+  }[];
+  results: Reading[];
+  added: string[];
+  modified: string[];
+  removed: string[];
+  volume_mm3: number;
+  materials: Record<string, number>;
+}
+export interface Review {
+  revision: string;
+  results: Reading[];
+  proposals: Proposal[];
+  error: string | null;
 }

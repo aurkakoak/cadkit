@@ -64,6 +64,7 @@ def main(argv=None, *, project=None):
     sub.add_parser(
         "describe", help="JSON project schema, parts, dimensions, and checks"
     )
+    sub.add_parser("requirements", help="evaluate saved design requirements as JSON")
     sub.add_parser("doctor", help="report installed tools without starting a GUI")
     sub.add_parser("mechanics", help="resolved joints, interfaces, fastenings and hardware BOM")
     sub.add_parser("bom", help="hardware bill of materials from located fastenings")
@@ -207,6 +208,11 @@ def main(argv=None, *, project=None):
             project = load_project(args.project, selection)
         else:
             project = select_variants(project, selection)
+        if args.command == "requirements":
+            from .requirements import check_project
+            results = check_project(project, args.project)
+            print(json.dumps(results, indent=2))
+            return int(any(item["status"] != "pass" for item in results))
         if args.command == "guide":
             from .guide_export import export_guide
             result = (export_guide(project, args.guide_id, args.output_dir) if args.guide_id else
