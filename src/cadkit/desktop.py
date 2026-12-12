@@ -335,11 +335,13 @@ class Session:
             description = self.project.describe()
         with measure("mechanics"):
             mechanics = self.project.mechanical_descriptions(assembly=assembly)
+        from .inserts import inspect_inserts
         return {
             "revision": self.revision,
             "project": description,
             "tree": tree,
             "components": list(self.metadata.values()),
+            "inserts": inspect_inserts(self.metadata)["receivers"],
             "mechanics": mechanics,
             "guides": description.get("guides", []),
             "shapes": visuals,
@@ -381,6 +383,20 @@ class Session:
             raise ValueError("This request belongs to an older build")
         self.scene()
         return {"revision": revision, **query(self, **params)}
+
+    def inspect_inserts(self, revision, native=False, **params):
+        from .inserts import inspect_inserts
+        if revision != self.revision:
+            raise ValueError("This request belongs to an older build")
+        self.scene()
+        return {"revision": revision, **inspect_inserts(
+            self.metadata, models=self.models if native else None, **params)}
+
+    def export_insert_coupon(self, revision, id, feature, diameters, entry_depth, output):
+        from .inserts import export_coupon
+        report = self.inspect_inserts(revision, id=id, feature=feature)
+        pocket = report["receivers"][0]["pocket"]
+        return export_coupon(output, pocket["diameter"], pocket["depth"], diameters, entry_depth)
 
     def select_geometry(self, revision, targets):
         from .spatial import resolve
@@ -551,7 +567,7 @@ def main():
             try:
                 request = json.loads(line)
                 method = request["method"]
-                if method not in {"scene", "measure", "design_inputs", "check_requirements", "query_geometry", "select_geometry", "probe_fit", "section_view", "export_part", "export_parts", "export_guide", "mechanical_report", "render_assets"}:
+                if method not in {"scene", "measure", "design_inputs", "check_requirements", "inspect_inserts", "export_insert_coupon", "query_geometry", "select_geometry", "probe_fit", "section_view", "export_part", "export_parts", "export_guide", "mechanical_report", "render_assets"}:
                     raise ValueError(f"Unknown method: {method}")
                 if method == "scene":
                     # Keep the Python Session's expanded arrays for inspection;

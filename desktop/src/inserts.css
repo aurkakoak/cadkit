@@ -1,0 +1,111 @@
+.insert-panel,
+.insert-panel fieldset {
+  display: grid;
+  gap: 7px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.insert-panel form,
+.insert-panel label,
+.insert-panel details {
+  min-width: 0;
+}
+.insert-panel svg[role="img"] {
+  width: 100%;
+  max-height: 134px;
+  background: var(--bg);
+  border-radius: 5px;
+}
+.insert-panel button,
+.insert-panel input,
+.insert-panel select {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  background: var(--panel-raised);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font: inherit;
+  min-width: 0;
+  padding: 4px 6px;
+  min-height: 26px;
+}
+.insert-panel button:hover {
+  background: var(--hover);
+}
+.insert-panel select {
+  flex: 1;
+}
+.insert-panel input {
+  width: 100%;
+  margin-top: 3px;
+  background: var(--bg);
+  box-sizing: border-box;
+}
+.insert-panel button:disabled {
+  opacity: 0.55;
+}
+.insert-panel button[type="submit"] {
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+.insert-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.insert-panel strong {
+  color: var(--text);
+  font-weight: 500;
+}
+.insert-panel [data-result="pass"] {
+  color: var(--accent);
+}
+.insert-panel [data-result="fail"],
+.insert-panel [role="alert"] {
+  color: var(--diff-removed);
+  overflow-wrap: anywhere;
+}
+.insert-panel [data-result="unverified"] {
+  color: var(--warning);
+}
+.insert-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 8px;
+}
+.insert-panel details {
+  border-top: 1px solid var(--line);
+  padding-top: 7px;
+}
+.insert-panel summary {
+  color: var(--text);
+  cursor: pointer;
+}
+.insert-panel details label,
+.insert-panel details button {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+}
+.insert-panel details button {
+  display: flex;
+}
+.insert-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+}
+.insert-toggle [aria-pressed="true"] {
+  background: var(--accent-bg);
+  color: var(--accent);
+}

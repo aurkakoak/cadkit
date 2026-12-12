@@ -133,6 +133,52 @@ and a stack's grip while clearing surrounding material above that face.
 native XY blank matches the declared thickness. Whether its entire profile is
 constant through that thickness remains explicitly unverified.
 
+## Heat-set inserts
+
+Measure the smooth leading ring separately from the knurled body. Start with
+the supplier's receiving bore and depth. If the ring perches on the opening,
+try a short wider entry before changing the grip along the entire bore. A
+thread designation alone does not specify the pilot or the printed fit.
+
+The dimensions below illustrate one measured part and printer. Replace them
+with your measurements. All dimensions and clearances are diametral in mm
+except lengths and depths.
+
+```python
+import cadkit as ck
+
+insert = ck.FastenerSpec.heat_set(
+    "M3-0.5", length_mm=5.7, outer_diameter_mm=4.6,
+    pilot_diameter_mm=4.01, pilot_length_mm=0.6,
+)
+straight = ck.InsertPocket(4.0, 6.7)
+stepped = ck.InsertPocket(4.0, 6.7, entry=ck.Counterbore(4.1, 0.8))
+fit = stepped.fit(insert, undersize=0.03, clearance=0.05)
+assert fit["status"] == "pass"  # 4.10 − 0.03 − 4.01 = 0.06 mm
+sized = straight.with_lead_in(insert, undersize=0.03, clearance=0.05)
+```
+
+Use the same insert and pocket in an `InsertMount`, a standalone
+`pocket.feature(insert=insert)` or an `InsertBoss`. The entry and the blind
+floor share the same datum. A 0.8 mm step leaves the floor at 6.7 mm.
+`with_lead_in` returns a pocket sized for the full pilot length and a positive
+diametral gap. It leaves a fitting pocket alone and refuses automatic relief
+that removes the remaining grip. Check the surrounding wall before machining.
+
+`undersize` is CAD bore diameter minus measured printed bore diameter. It
+applies to the entry and bore once each. A negative value predicts oversize.
+`free_start_mm` reports how far the pilot enters before heating, up to its full
+length. Zero clearance fails. A shallow step may pass the tip but stop the
+shoulder. Body interference and floor clearance are separate measurements.
+Neither a cold start nor a bounded installed overlap verifies melt flow, pullout
+strength or retention.
+
+See the [runnable mount](examples/insert_mount.py) and
+[inspection workflow](desktop.md#heat-set-inserts). Keep pilot diameter,
+length, bore and entry dimensions as separate top-level numeric inputs for
+design proposals. Preserve unmeasured supplier envelopes and use the
+calibration strip when the pilot is unknown.
+
 ## Automatic bounded fit contracts
 
 Every bound insert/thread connection also derives its installed-fit interfaces.
@@ -150,7 +196,7 @@ pocket = ck.InsertPocket(
 ```
 
 The resulting press-fit region is limited to the insert diameter and length;
-its permitted overlap is the insert/pilot annulus. Without an explicit insert
+permitted overlap integrates the annular sections of the installed insert and pocket. Without an explicit insert
 outside diameter, Cadkit makes no automatic press-fit exemption. Screw/insert
 thread regions use the declared nominal thread and installed engagement span.
 

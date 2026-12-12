@@ -30,6 +30,7 @@ against those checks before editing the live model.
 | Inspect selection, explain fit, review an edit in the app | [Shared review](references/interaction.md) |
 | Create or edit geometry, parameters and assemblies | [Modelling](references/agent-guide.md) |
 | Declare or validate joints, contact and hardware | [Mechanics](references/mechanics.md) |
+| Size or test heat-set inserts | [Pockets](references/manufacturing-features.md#heat-set-inserts) and [inspection](references/desktop.md#heat-set-inserts) |
 | Export, render or slice | [Fabrication and rendering](references/workflows.md) |
 | Install or change the runtime | [Setup](references/install.md) |
 | Adopt an existing CadQuery project | [Adoption](references/migration.md) |

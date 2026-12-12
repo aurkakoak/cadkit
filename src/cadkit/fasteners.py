@@ -8,10 +8,11 @@ No host geometry is cut implicitly. Supplier-specific factories must describe
 whether they provide catalogue geometry or only an envelope.
 """
 from __future__ import annotations
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 import json
 import math
+import re
 from typing import Callable
 import cadquery as cq
 
@@ -41,6 +42,36 @@ def vector(value, name="vector", *, unit=False):
 
 
 @dataclass(frozen=True)
+class _InsertProfile:
+    outer_diameter_mm: float
+    pilot_diameter_mm: float
+    pilot_length_mm: float
+
+    def thread(self, size):
+        match = re.fullmatch(r"M(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)", size)
+        if not match:
+            raise ValueError("Use an explicit metric insert thread, e.g. M3-0.5")
+        return tuple(map(float, match.groups()))
+
+    def validate(self, size, length):
+        bore, pitch = self.thread(size)
+        if not (0 < bore < self.pilot_diameter_mm < self.outer_diameter_mm < math.inf
+                and 0 < pitch < math.inf):
+            raise ValueError("Insert needs a positive pitch and thread OD < pilot OD < outer OD")
+        if length is None or not 0 < self.pilot_length_mm < length < math.inf:
+            raise ValueError("Pilot length must be positive and shorter than the insert")
+
+    def build(self, size, length):
+        bore, pitch = self.thread(size)
+        shoulder = length - self.pilot_length_mm
+        body = cq.Solid.makeCylinder(self.outer_diameter_mm/2, shoulder)
+        pilot = cq.Solid.makeCylinder(self.pilot_diameter_mm/2, self.pilot_length_mm, (0, 0, shoulder))
+        shape = body.fuse(pilot).cut(cq.Solid.makeCylinder(bore/2, length)).clean()
+        shape.thread_diameter, shape.thread_pitch = bore, pitch
+        return shape
+
+
+@dataclass(frozen=True)
 class FastenerSpec:
     """An immutable catalogue or supplier specification for simplified hardware.
 
@@ -57,6 +88,7 @@ class FastenerSpec:
             approximate supplier geometry.
         factory: Optional callable receiving this specification and returning a
             valid native Shape. Custom dimensions may be unavailable.
+        insert_profile: Measured insert dimensions set by `heat_set`.
 
     Building never cuts host parts. Hardware has simplified geometry, not
     helical threads. Countersunk screws use their top plane as the insertion
@@ -71,6 +103,20 @@ class FastenerSpec:
     description: str = ""
     representation: str = "catalogue"
     factory: Callable[["FastenerSpec"], cq.Shape] | None = field(default=None, repr=False, compare=False)
+    insert_profile: _InsertProfile | None = field(default=None, kw_only=True)
+
+    @classmethod
+    def heat_set(cls, size, *, length_mm, outer_diameter_mm, pilot_diameter_mm,
+                 pilot_length_mm, manufacturer="", part_number="", description=""):
+        """Build a measured metric insert specification with a leading pilot.
+
+        Use the maximum knurl diameter for outer_diameter_mm. The smaller
+        cylindrical pilot occupies the last pilot_length_mm of total length,
+        along +Z. The envelope omits teeth, helical threads and melt flow.
+        """
+        return cls("heat_set_insert", size, "measured", length_mm, manufacturer,
+                   part_number, description, "envelope",
+                   insert_profile=_InsertProfile(outer_diameter_mm, pilot_diameter_mm, pilot_length_mm))
 
     def __post_init__(self):
         if self.kind not in _CLASSES:
@@ -79,6 +125,11 @@ class FastenerSpec:
             raise ValueError("Hardware representation must be catalogue or envelope")
         if not self.size:
             raise ValueError("Fastener size is required")
+        if self.insert_profile is not None:
+            if (self.kind != "heat_set_insert" or self.factory is not None
+                    or self.representation != "envelope"):
+                raise ValueError("A measured insert profile requires an insert envelope without a factory")
+            self.insert_profile.validate(self.size, self.length_mm)
         if self.kind.endswith("screw") and (self.length_mm is None or not math.isfinite(self.length_mm) or self.length_mm <= 0):
             raise ValueError("Screws require a positive length_mm")
         if not self.standard:
@@ -98,13 +149,18 @@ class FastenerSpec:
                 "representation": self.representation, "custom_factory": self.factory is not None,
                 "provider": "cq_warehouse", "provider_revision": PROVIDER_REVISION, "simple": True,
                 "geometry_adapter": "catalogue_plain_washer_annulus" if self.kind == "plain_washer" and self.factory is None else None}
+        if self.insert_profile:
+            data.update(insert_profile=asdict(self.insert_profile), provider="cadkit",
+                        provider_revision=None, geometry_adapter="heat_set_envelope")
         if include_id:
             data["id"] = self.id
         return data
 
     def catalogue(self):
         """Return the provider object (including thread and head dimensions)."""
-        if self.factory is not None:
+        if self.insert_profile:
+            result = self.insert_profile.build(self.size, self.length_mm)
+        elif self.factory is not None:
             result = self.factory(self)
         else:
             from ._vendor.cq_warehouse import fastener

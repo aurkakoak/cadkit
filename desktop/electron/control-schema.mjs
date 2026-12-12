@@ -86,6 +86,23 @@ const requirement = z
   .strict();
 
 const rawDefinitions = {
+  inspect_inserts: {
+    description:
+      "Audit declared heat-set receivers and installed entry axes. Optionally provide a measured pilot_diameter and pilot_length together for one spec, undersize (CAD minus printed diameter) and desired diametral clearance in mm. With id and feature, compare a straight trial_bore or a stepped entry_diameter and entry_depth against the current pocket. Returns a suggested entry when feasible. native=true also intersects the pilot with each CAD body at the cold start. Does not edit geometry or verify heat installation or retention.",
+    schema: z.object({
+      revision,
+      id: z.string().min(1).optional(),
+      feature: z.string().min(1).optional(),
+      pilot_diameter: z.number().finite().positive().optional(),
+      pilot_length: z.number().finite().positive().optional(),
+      trial_bore: z.number().finite().positive().optional(),
+      entry_diameter: z.number().finite().positive().optional(),
+      entry_depth: z.number().finite().positive().optional(),
+      undersize: z.number().finite().default(0),
+      clearance: z.number().finite().nonnegative().default(0),
+      native: z.boolean().default(false),
+    }),
+  },
   query_geometry: {
     description:
       "List installed native faces or edges for a component. Filter geometry (e.g. PLANE, CYLINDER, CIRCLE, LINE) or radius in mm. Returns zero-based revision-local refs, centres, axes, matching named hole sites and part builder source when available. Feature matches are geometric evidence only.",

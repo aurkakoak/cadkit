@@ -28,6 +28,7 @@ export function isReadOnlyMethod(method, params = {}) {
       "wait_for_build",
       "inspect",
       "inspect_connection",
+      "inspect_inserts",
       "query_geometry",
       "design_inputs",
       "check_requirements",
@@ -103,6 +104,10 @@ export function describeAction(method, params = {}, reason) {
   const custom = typeof reason === "string" ? reason.trim() : "";
   if (custom) return custom.slice(0, 80);
   switch (method) {
+    case "inspect_inserts":
+      return params.id
+        ? "Check inserts · " + shortName(params.id)
+        : "Check inserts";
     case "inspect":
       if (params.part) return `Inspect ${params.part}`;
       if (params.ids?.length) return `Inspect ${listNames(params.ids)}`;
@@ -291,6 +296,19 @@ export function resolveActivityTarget(
 ) {
   if (!snapshot) return { targetIds: [], point: null };
 
+  if (method === "inspect_inserts") {
+    const row =
+      result?.receivers?.find((r) => r.fit.status === "fail") ??
+      result?.receivers?.[0];
+    const targetIds = row ? [row.id] : params.id ? [params.id] : [];
+    return {
+      targetIds,
+      point:
+        row?.sites?.find((site) => site.status === "fail")?.origin ??
+        row?.sites?.[0]?.origin ??
+        centerOfComponents(snapshot, targetIds),
+    };
+  }
   if (method === "query_geometry" || method === "select_geometry") {
     const targetIds = expandIds(
       snapshot,

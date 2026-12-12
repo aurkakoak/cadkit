@@ -65,6 +65,23 @@ def main(argv=None, *, project=None):
         "describe", help="JSON project schema, parts, dimensions, and checks"
     )
     sub.add_parser("requirements", help="evaluate saved design requirements as JSON")
+    inserts = sub.add_parser("inserts", help="check heat-set pilot starts on installed receivers")
+    inserts.add_argument("--id", help="installed component path")
+    inserts.add_argument("--feature", help="receiving feature name on the chosen component")
+    inserts.add_argument("--pilot-diameter", type=float)
+    inserts.add_argument("--pilot-length", type=float)
+    inserts.add_argument("--trial-bore", type=float, help="trial full-depth straight bore diameter")
+    inserts.add_argument("--entry-diameter", type=float, help="trial recess diameter without changing CAD")
+    inserts.add_argument("--entry-depth", type=float, help="trial recess depth from the entry face")
+    inserts.add_argument("--undersize", type=float, default=0, help="CAD minus printed diameter in mm")
+    inserts.add_argument("--clearance", type=float, default=0, help="target diametral pilot clearance in mm")
+    inserts.add_argument("--native", action="store_true", help="intersect the starting pilot with each body")
+    coupon = sub.add_parser("insert-coupon", help="export a labelled heat-set entry calibration strip")
+    coupon.add_argument("--bore", type=float, required=True)
+    coupon.add_argument("--depth", type=float, required=True)
+    coupon.add_argument("--entry-depth", type=float, help="omit for full-depth straight test bores")
+    coupon.add_argument("--diameters", type=float, nargs="+", required=True)
+    coupon.add_argument("--output", type=Path, required=True)
     sub.add_parser("doctor", help="report installed tools without starting a GUI")
     sub.add_parser("mechanics", help="resolved joints, interfaces, fastenings and hardware BOM")
     sub.add_parser("bom", help="hardware bill of materials from located fastenings")
@@ -131,6 +148,11 @@ def main(argv=None, *, project=None):
     blender.add_argument("--camera", choices=("Overview", "Front", "Rear"), default="Overview")
     args = parser.parse_args(argv)
     try:
+        if args.command == "insert-coupon":
+            from .inserts import export_coupon
+            print(json.dumps(export_coupon(args.output, args.bore, args.depth,
+                                           args.diameters, args.entry_depth)))
+            return 0
         if args.command == "doctor":
             import cadquery as cq
 
@@ -208,6 +230,20 @@ def main(argv=None, *, project=None):
             project = load_project(args.project, selection)
         else:
             project = select_variants(project, selection)
+        if args.command == "inserts":
+            from .inserts import inspect_inserts
+            from .mechanics import component_index
+            from .geometry import shape
+            nodes = component_index(project.get_assembly())
+            metadata = {path: {"metadata": c.metadata, "part": c.part} for path, c in nodes.items()}
+            models = {path: shape(c.model) for path, c in nodes.items()} if args.native else None
+            report = inspect_inserts(metadata, models=models, id=args.id, feature=args.feature,
+                                     pilot_diameter=args.pilot_diameter, pilot_length=args.pilot_length,
+                                     undersize=args.undersize, clearance=args.clearance,
+                                     trial_bore=args.trial_bore, entry_diameter=args.entry_diameter,
+                                     entry_depth=args.entry_depth)
+            print(json.dumps(report, indent=2))
+            return int(bool(report["counts"]["fail"]))
         if args.command == "requirements":
             from .requirements import check_project
             results = check_project(project, args.project)

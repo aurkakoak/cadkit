@@ -217,6 +217,7 @@ export interface BuildPerformance extends Partial<ViewportTimings> {
   activation_seconds?: number;
 }
 export interface Snapshot {
+  inserts?: import("./InsertPanel").InsertReceiver[];
   review?: Review;
   guides?: AssemblyGuide[];
   revision: string;

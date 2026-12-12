@@ -56,11 +56,12 @@ def mount_interfaces(mount, fastening, *, receiver, hardware_root, receiver_repr
         prefix = f"{fastening.name}-{site.name}"
         screw_ref = _hardware_ref(hardware_root,fastening,site,"screw")
         if mount.receiver_role == "insert":
-            insert_diameter = mount.pocket.insert_outer_diameter
+            profile = mount.insert.insert_profile
+            insert_diameter = profile.outer_diameter_mm if profile else mount.pocket.insert_outer_diameter
             length = mount.insert.length_mm
             insert_ref = _hardware_ref(hardware_root,fastening,site,"insert")
             if insert_diameter is not None:
-                overlap = math.pi/4*max(0,insert_diameter**2-mount.pocket.diameter**2)*length
+                overlap = mount.pocket.overlap_bound(mount.insert)
                 result.append(Interface(
                     prefix+"-insert-pocket",(insert_ref,fastening.components[-1]),kind="press_fit",
                     region=_region(origin,site.axis,insert_diameter,length),
