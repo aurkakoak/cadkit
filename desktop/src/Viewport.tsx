@@ -1,3 +1,4 @@
+import { batchPaints } from "./viewportPaint";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Display,
@@ -446,14 +447,22 @@ export function Viewport(props: Props) {
       },
       null,
     );
+    const stopPaints = batchPaints(viewer, (error) =>
+      latest.current.onError(error),
+    );
     instance.current = viewer;
+    let width = container.clientWidth;
+    let height = container.clientHeight;
     const observer = new ResizeObserver(() => {
       if (
         instance.current === viewer &&
         container.clientWidth &&
-        container.clientHeight
+        container.clientHeight &&
+        (width !== container.clientWidth || height !== container.clientHeight)
       ) {
-        viewer.resizeCadView(container.clientWidth, 0, container.clientHeight);
+        width = container.clientWidth;
+        height = container.clientHeight;
+        viewer.resizeCadView(width, 0, height);
       }
     });
     observer.observe(container);
@@ -532,6 +541,7 @@ export function Viewport(props: Props) {
       viewer,
       container,
       dispose: () => {
+        stopPaints();
         observer.disconnect();
         container.removeEventListener("mousedown", mouseDown, true);
         container.removeEventListener("pointerdown", down, true);
@@ -703,9 +713,15 @@ export function Viewport(props: Props) {
         ]),
       ),
     );
-    viewer.setAxes(axes);
-    viewer.setGrids([grid, false, false]);
-  }, [props.hidden, edges, axes, grid, ready]);
+  }, [props.hidden, edges, ready]);
+
+  useEffect(() => {
+    if (ready) instance.current?.setAxes(axes);
+  }, [axes, ready]);
+
+  useEffect(() => {
+    if (ready) instance.current?.setGrids([grid, false, false]);
+  }, [grid, ready]);
 
   useEffect(() => {
     const viewer = instance.current;

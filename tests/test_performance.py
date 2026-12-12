@@ -60,7 +60,8 @@ PROJECT = assembly.as_project()
     benchmark = Path(__file__).resolve().parents[1] / "scripts" / "benchmark_desktop.py"
     measured = subprocess.run(
         [sys.executable, str(benchmark), "--python", sys.executable,
-         "--project-dir", str(tmp_path), "--runs", "1", "--threads", "1", "--output", str(output)],
+         "--project-dir", str(tmp_path), "--runs", "1", "--threads", "1",
+         "--fingerprint", "--output", str(output)],
         capture_output=True, text=True, timeout=60,
         env={**os.environ, "PYTHONPATH": str(Path(cadkit.__file__).parents[1])},
     )
@@ -69,8 +70,12 @@ PROJECT = assembly.as_project()
     run, = report["runs"]
     assert run["component_count"] == run["unique_native_shapes"] == 1
     assert run["occt_threads"] == 1
+    assert run["assembly_threads"] == 1
     assert run["worker_seconds"] > run["stages_seconds"]["scene"]
     assert report["median_worker_seconds"] == run["worker_seconds"]
+    assert report["median_seconds_by_cache"] == {"disabled": run["worker_seconds"]}
+    assert set(run["fingerprints"]) == {"components", "display"}
+    assert all(len(bytes.fromhex(value)) == 32 for value in run["fingerprints"].values())
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "two"])
@@ -79,3 +84,46 @@ def test_worker_rejects_invalid_thread_settings(monkeypatch, value):
     monkeypatch.setenv("CADKIT_OCCT_THREADS", value)
     with pytest.raises(ValueError, match="positive integer"):
         configure_threads()
+
+
+def test_assembly_pool_restores_kernel_even_after_a_failed_build(monkeypatch):
+    from cadkit.desktop import _assembly_pool
+    calls = []
+    monkeypatch.setattr("cadquery.occ_impl.shapes.setThreads", calls.append)
+    monkeypatch.delenv("CADKIT_OCCT_THREADS", raising=False)
+    with pytest.raises(ValueError), _assembly_pool(10) as count:
+        assert count == 2
+        raise ValueError("builder failed")
+    assert calls == [2, 10]
+    monkeypatch.setenv("CADKIT_OCCT_THREADS", "8")
+    with _assembly_pool(8) as count:
+        assert count == 8
+    assert calls == [2, 10]
+
+
+def test_benchmark_repeats_cold_and_warm_workers_in_independent_caches(tmp_path):
+    pytest.importorskip("ocp_tessellate")
+    (tmp_path / "project.py").write_text("""
+import cadquery as cq
+import cadkit as ck
+part = ck.Part('shaft', lambda: cq.Solid.makeCylinder(1, 4), ck.FDM('PETG'))
+a = ck.Assembly('fixture')
+a.fix(a.add(part))
+PROJECT = a.as_project()
+""")
+    benchmark = Path(__file__).resolve().parents[1] / "scripts" / "benchmark_desktop.py"
+    measured = subprocess.run(
+        [sys.executable, str(benchmark), "--project-dir", str(tmp_path),
+         "--fresh-caches", "2", "--runs", "2", "--threads", "1", "--fingerprint"],
+        capture_output=True, text=True, timeout=120,
+        env={**os.environ, "PYTHONPATH": str(Path(cadkit.__file__).parents[1])},
+    )
+    assert measured.returncode == 0, measured.stderr
+    report = json.loads(measured.stdout)
+    runs = report["runs"]
+    assert [r["batch"] for r in runs] == [1, 1, 2, 2]
+    assert [r["geometry_cache"]["status"] for r in runs] == ["cold", "warm"] * 2
+    assert [r["display_cache"]["hits"] for r in runs] == [0, 1, 0, 1]
+    assert all(r["fingerprints"] == runs[0]["fingerprints"] for r in runs)
+    for status, group in (("cold", runs[::2]), ("warm", runs[1::2])):
+        assert report["median_seconds_by_cache"][status] == sum(r["worker_seconds"] for r in group) / 2

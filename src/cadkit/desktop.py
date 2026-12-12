@@ -7,7 +7,7 @@ The Electron host builds in a new process, retaining the old process on failure.
 from __future__ import annotations
 
 import argparse
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 import hashlib
 import json
 from math import dist
@@ -29,6 +29,7 @@ from ._project import Assembly
 from .preflight import scoped_report
 from .performance import Timings, measure, peak_rss_bytes
 from .geometry_cache import GeometryCache
+from .display_cache import SETTINGS as TESSELLATION
 
 
 def configure_threads():
@@ -46,6 +47,20 @@ def configure_threads():
             raise ValueError("CADKIT_OCCT_THREADS must be a positive integer")
         setThreads(count)
     return OSD_ThreadPool.DefaultPool_s().NbThreads()
+
+
+@contextmanager
+def _assembly_pool(threads):
+    """Limit scheduling overhead for short booleans, then restore the mesh pool."""
+    if threads is None or threads <= 2 or "CADKIT_OCCT_THREADS" in os.environ:
+        yield threads
+        return
+    from cadquery.occ_impl.shapes import setThreads
+    setThreads(2)
+    try:
+        yield 2
+    finally:
+        setThreads(threads)
 
 
 def json_default(value):
@@ -142,7 +157,8 @@ def encode_scene(shapes):
 
 
 class Session:
-    def __init__(self, project, notify=lambda message: None, *, timings=None, geometry_cache=None):
+    def __init__(self, project, notify=lambda message: None, *, timings=None, geometry_cache=None, worker_threads=None):
+        self.worker_threads = worker_threads
         self.project = project
         self.notify = notify
         self.revision = str(uuid4())
@@ -159,6 +175,7 @@ class Session:
 
     def performance(self):
         return {**self.timings.describe(), **self.scene_counts,
+                "display_cache": dict(self.geometry_cache.display.stats) if self.geometry_cache else None,
                 "geometry_cache": dict(self.geometry_cache.stats) if self.geometry_cache else {"status": "disabled"}}
 
     def scene(self):
@@ -169,7 +186,7 @@ class Session:
                 snapshot = self._scene()
             else:
                 try:
-                    with self.geometry_cache.collect():
+                    with self.geometry_cache.collect(display=True):
                         snapshot = self._scene()
                     self.geometry_cache.finish()
                 finally:
@@ -198,7 +215,7 @@ class Session:
             ) from exc
 
         self.notify("Building assembly geometry…")
-        with measure("assembly"):
+        with measure("assembly"), _assembly_pool(self.worker_threads) as assembly_threads:
             assembly = self.project.get_assembly()
         self.assembly = assembly
         parts = {part.name: part for part in self.project.parts}
@@ -280,6 +297,8 @@ class Session:
             raise ValueError("The project contains no installed components")
         self.scene_counts = {"component_count": len(self.models),
                              "native_component_count": len(native), "unique_native_shapes": 0}
+        if assembly_threads is not None:
+            self.scene_counts["assembly_threads"] = assembly_threads
         if native:
             # One conversion lets ocp-tessellate recognize shared TShapes across
             # installed instances, tessellating their local geometry only once.
@@ -290,9 +309,11 @@ class Session:
                     names=[item[2] for item in native], colors=[item[3] for item in native],
                 )
             self.scene_counts["unique_native_shapes"] = len(instances)
+            if self.geometry_cache is not None:
+                self.geometry_cache.prepare_display(instances)
             with measure("tessellate"):
                 meshes, converted, _ = tessellate_group(
-                    group, instances, kwargs={"deviation": 0.1, "angular_tolerance": 0.2},
+                    group, instances, kwargs=TESSELLATION.copy(),
                 )
 
             def expand(item, item_path):
@@ -550,6 +571,7 @@ def main():
             lambda message: emit({"event": "progress", "message": message}),
             timings=timings,
             geometry_cache=geometry_cache,
+            worker_threads=threads,
         )
         # Explicit input paths and imported source outside the interpreter are
         # watched before geometry is built, including consumer libraries outside

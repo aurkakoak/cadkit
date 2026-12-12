@@ -252,6 +252,7 @@ def resolve_components(refs, index):
 
 
 def hardware_assembly(fastenings):
+    from .geometry_cache import cached_body
     from ._project import Assembly, Component
     groups = []
     built = {}
@@ -263,7 +264,12 @@ def hardware_assembly(fastenings):
                 cache_key = (item.spec.id, id(item.spec.factory))
                 if cache_key not in built:
                     with measure("hardware", item.spec.id):
-                        built[cache_key] = item.spec.build()
+                        # A custom factory can depend on closure state that is
+                        # deliberately absent from the stable BOM identity.
+                        if type(item.spec) is FastenerSpec and item.spec.factory is None:
+                            built[cache_key] = cached_body("hardware:" + item.spec.id, item.spec.build)
+                        else:
+                            built[cache_key] = item.spec.build()
                 offset = tuple(-x * fastening.insertion_distance_mm for x in site.axis)
                 model = site.place(built[cache_key], item.offset_mm)
                 hardware.append(Component(item.name, model, "Hardware", color=(0.58, 0.62, 0.66), material="hardware", explode=offset,

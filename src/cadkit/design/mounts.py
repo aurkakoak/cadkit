@@ -11,7 +11,7 @@ from ..fasteners import FastenerSpec, FastenerSite, HardwareItem
 from ..mechanics import Fastening
 from ..fits import Countersink
 from .frames import Frame, positive
-from .manufacturing import _cut, _points, _describe_pattern
+from .manufacturing import _checked_cut, _cut, _points, _describe_pattern
 
 _OVERSHOOT = 0.1
 
@@ -162,6 +162,7 @@ class InsertPocketFeature:
         if self.insert is not None:
             self.pocket._validate_insert(self.insert)
 
+    @_checked_cut
     def apply(self, body):
         return _cut(body, [self.pocket._cutters(self.at, x, y, 1) for x, y in _points(self.pattern)])
 
@@ -202,6 +203,7 @@ class InsertBoss(InsertPocketFeature):
         if self.depth < self.pocket.depth:
             raise ValueError("Boss depth must accommodate its pocket")
 
+    @_checked_cut
     def apply(self, body):
         bosses = [cq.Solid.makeCylinder(self.outer_diameter/2, self.depth, (x,y,0)).moved(self.at.location)
                   for x,y in _points(self.pattern)]
@@ -524,6 +526,7 @@ class MountFeature:
             cutters.append(tuple(c.moved(self.at.location) for c in items))
         return tuple(cutters)
 
+    @_checked_cut
     def apply(self, body):
         if self.supplied:
             return body

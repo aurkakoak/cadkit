@@ -58,6 +58,7 @@ PROJECT = a.as_project()
     ).toBeVisible();
     const first = (await page.evaluate(() => window.cadkit.load())).scene!;
     expect(first.performance?.geometry_cache?.misses).toBe(1);
+    expect(first.performance?.display_cache?.writes).toBe(1);
     await app.close();
     app = await launchElectron(options);
     page = await app.firstWindow();
@@ -67,6 +68,8 @@ PROJECT = a.as_project()
     const second = (await page.evaluate(() => window.cadkit.load())).scene!;
     expect(second.performance?.geometry_cache?.status).toBe("warm");
     expect(second.performance?.geometry_cache?.hits).toBe(1);
+    expect(second.performance?.display_cache?.hits).toBe(1);
+    expect(second.shapes).toEqual(first.shapes);
     expect(second.revision).not.toBe(first.revision);
     expect(second.components[0].volume_mm3).toBeCloseTo(60);
     expect(await readFile(path.join(projectDir, "calls.txt"), "utf8")).toBe(
@@ -83,6 +86,7 @@ PROJECT = a.as_project()
     const changed = (await page.evaluate(() => window.cadkit.load())).scene!;
     expect(changed.performance?.geometry_cache?.hits).toBe(0);
     expect(changed.performance?.geometry_cache?.misses).toBe(1);
+    expect(changed.performance?.display_cache?.hits).toBe(0);
     expect(await readFile(path.join(projectDir, "calls.txt"), "utf8")).toBe(
       "built\nbuilt\n",
     );

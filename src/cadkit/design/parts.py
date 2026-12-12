@@ -1,6 +1,6 @@
 """Reusable local part definitions and their manufacturing settings."""
 from dataclasses import dataclass, field, asdict
-from types import MappingProxyType
+from types import MappingProxyType, MethodType
 from typing import Callable, Mapping, Protocol
 import math
 import cadquery as cq
@@ -112,10 +112,18 @@ def definition_body(body):
 def apply_features(name, body, features):
     if isinstance(body, Mesh) and features:
         raise ValueError(f"{name}: Mesh bodies do not support native manufacturing features; use ports for attachment datums")
+    from .manufacturing import _checked_cuts
     for key, feature in features.items():
         try:
             with measure("feature", f"{name}/{key}"):
-                body = native(feature.apply(body))
+                apply = feature.apply
+                result = apply(body)
+                # Only the exact built-in methods that return a checked cut
+                # (or the unchanged input) can skip a second kernel traversal.
+                if isinstance(apply, MethodType) and apply.__func__ in _checked_cuts:
+                    body = result
+                else:
+                    body = native(result)
         except Exception as exc:
             raise ValueError(f"{name}/features/{key}: {exc}") from exc
     return body

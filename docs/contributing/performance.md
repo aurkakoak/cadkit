@@ -22,6 +22,8 @@ No profiler, external service or additional UI is required.
 | `stages_seconds.boolean_check_sites` | Select and measure each cutter's exact material intersection from that partition |
 | `stages_seconds.boolean_finish` | Select the cut result, clean it and validate material removal |
 | `stages_seconds.hardware` | Build distinct hardware specifications |
+| `assembly_threads`, `occt_threads` | OCCT pool sizes during assembly construction and tessellation, respectively |
+| `stages_seconds.display_read`, `display_write` | Read and validate paired display geometry or persist a completed tessellation |
 | `stages_seconds.convert` | Convert native instances into the tessellator's hierarchy |
 | `stages_seconds.tessellate` | Tessellate unique native shapes, retaining instance placements |
 | `stages_seconds.bounds`, `volume` | Native component measurements |
@@ -36,6 +38,7 @@ No profiler, external service or additional UI is required.
 | `viewport_seconds` | View setup through two animation frames; an opportunity to paint, not a GPU fence |
 | `viewport_cached` | Whether this activation reused an existing prepared viewport |
 | `geometry_cache` | Native disk-cache status, body hits/misses/writes, skipped representations, corruption recovery and byte counts |
+| `display_cache` | Local tessellation hits, misses, writes, repairs and byte counts when caching is enabled |
 
 Times are seconds. **Stages are inclusive and overlap:** boolean stages belong
 to features, features belong to geometry, geometry and hardware belong to
@@ -81,10 +84,31 @@ application launch, project discovery and the viewport.
 
 `--threads N` sets `CADKIT_OCCT_THREADS=N` for the worker. The desktop honors the
 same environment variable through CadQuery's supported `setThreads()` API,
-before loading project code. When unset, OCCT keeps its upstream default.
-Compare several values on the actual model before choosing one: more threads
-can increase overhead for many small booleans. This setting applies only to
-desktop worker processes; importing CadKit does not change the host's thread pool.
+before loading project code. An explicit value controls both assembly and
+tessellation. With no override the desktop caps assembly construction at two
+threads to reduce overhead on small booleans, then restores the original OCCT
+pool for meshing. Ordinary Python and CLI builds keep their host's thread pool.
+Check both phases on your project before overriding these defaults.
+
+For repeated cold and warm measurements on the bundled TF-300, run
+
+```sh
+PYTHONPATH="$PWD/src" .venv/bin/python scripts/benchmark_desktop.py \
+  --project-dir examples --project turbofan.project:PROJECT \
+  --fresh-caches 3 --runs 2 --fingerprint --output build/turbofan.json
+```
+
+Each batch gets a temporary empty directory, with the second process reopening
+the first process's result. The script removes only its own temporary caches.
+`median_seconds_by_cache` groups samples by native cache status. Inspect
+`display_cache` separately when changing variants or source files.
+
+`--fingerprint` hashes the complete encoded display tree and buffers after
+timing, plus a separate digest over ordered component IDs, geometry hashes,
+bounds and volumes rounded to six decimal places. Compare both against an
+empty-cache reference. A display mismatch can flag small changes to floating
+point data even when the component digest matches. These comparisons supplement
+native validity and manufacturing tests.
 
 For a full UI measurement, read `performance` after `viewport_seconds` appears.
 Use a separate desktop user-data directory (`CADKIT_USER_DATA`) for experiments.
@@ -92,15 +116,16 @@ Avoid concurrent CAD benchmarks; they obscure both timing and memory results.
 
 ## Persistent native geometry
 
-Desktop workers cache finished local Part/Purchased bodies from declarative
-`Assembly.as_project()` projects. This is enabled by default. A cache hit restores
+Desktop workers cache finished local Part/Purchased bodies and built-in
+hardware from declarative `Assembly.as_project()` projects by default. Custom
+hardware factories still run for every build. A native cache hit restores
 the native BRep, verifies its checksum, validity, solid count and volume, and then
-performs normal assembly placement and tessellation. The worker reconstructs
-metadata, mechanics and generated hardware from the loaded project. Measurements
-use the restored native geometry; fabrication builders and ordinary CLI/Python
-calls retain their existing behavior.
+performs normal assembly placement. The worker reconstructs metadata,
+mechanics and hardware sites from the loaded project. Measurements still use
+native geometry. Fabrication builders and ordinary CLI/Python calls retain
+their existing behavior.
 
-The cache conservatively invalidates the **whole project revision** on changes
+The native cache invalidates the **whole project revision** on changes
 to Python source contents or membership, declared dependency files/directories,
 project metadata/variants, environment, interpreter or installed distribution
 versions/records. Desktop activation tokens and process/session launch identifiers
@@ -119,14 +144,29 @@ normally without being persisted.
 
 The desktop stores archives under its user-data directory at `cache/geometry`;
 direct `python -m cadkit.desktop` workers use the platform's user cache directory.
-Nothing is written to the CAD project by default. Archives contain BRep data and
-JSON, never pickled Python objects. Successful builds replace archives atomically.
-Damaged entries are rebuilt, unavailable storage falls back to normal builds,
-and least recently used archives are evicted against a shared 512 MiB budget.
+Nothing is written to the CAD project by default. Successful builds replace
+files atomically. The worker discards damaged entries and continues normally
+if storage is unavailable.
+
+The `display/` subdirectory holds an optional second representation for each
+eligible local body. Each file pairs the tessellator's numeric arrays with a
+binary BRep containing the matching OCCT triangulation. CadQuery can use this
+triangulation for bounding boxes, so restoring the arrays alone would change
+native measurements. Files are checksummed and read without Python pickles.
+The worker validates the paired native body against the original record. If
+the display file fails validation, it falls back to the original native cache
+and runs the mesher.
+
+The display key includes the exact pre-mesh BRep digest, runtime, tessellation
+options and format version. After a source edit the builder must run again.
+If it produces identical local geometry, the new scene can still reuse a mesh
+with fresh placement, colour and component metadata. Native archives and
+display files share a 512 MiB budget. Least recently used display files go
+first, followed by least recently used native archives.
 
 | Environment setting | Behavior |
 | --- | --- |
-| `CADKIT_GEOMETRY_CACHE=0` | Disable native disk caching |
+| `CADKIT_GEOMETRY_CACHE=0` | Disable native and display disk caching |
 | `CADKIT_GEOMETRY_CACHE_DIR=/path` | Override the cache directory |
 | `CADKIT_GEOMETRY_CACHE_MAX_MB=512` | Set the disk budget; zero disables caching |
 
@@ -137,7 +177,52 @@ mesh quality settings are relaxed. `performance.geometry_cache` distinguishes
 counts newly serialized bodies; a fully warm build writes none. Byte counts are
 native payload sizes and exclude archive/manifest overhead.
 
-### Brewer cache benchmark
+## Complex assembly measurements, December 2026
+
+These medians compare the v0.15.0 desktop worker with the optimized worker
+on Linux aarch64, 10 logical CPUs, Python 3.12.14, CadQuery 2.8.0 and
+ocp-tessellate 3.5.0. Brewer and the pegboard were local project snapshots.
+TF-300 is the bundled example. Workers ran sequentially with
+`OPENBLAS_NUM_THREADS=1`, `MALLOC_ARENA_MAX=2` and default OCCT settings for
+each version. OS file caches stayed in place.
+
+| Model | Components | First build v0.15.0 | First build optimized | Reopen v0.15.0 | Reopen optimized |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Brewer hybrid | 198 | 37.91 s | 25.49 s | 8.75 s | 3.85 s |
+| TF-300 turbofan | 39 | 28.85 s | 26.18 s | 8.92 s | 3.24 s |
+| Coffee pegboard | 5 | 7.51 s | 4.35 s | 1.93 s | 1.58 s |
+
+Each version had three empty-cache builds. The baseline had four fresh-process
+reopens per model and the optimized worker had three. All 18 optimized runs
+matched the baseline cold display and measured component fingerprints. The
+v0.15.0 worker had cold-to-warm display differences on these models
+even with identical component fingerprints.
+
+During construction the worker limits overhead on short parallel booleans.
+Built-in cuts validate the returned solid once. Custom features and overridden
+methods still receive the ordinary native checks. On reopen Brewer reused 81
+cached local tessellations for its 198 components. Two additional conversions
+used normal tessellation. The turbofan reused all 39. The trade-off is disk
+space for the paired native triangulation and viewer arrays. The combined
+cache occupied about 34 MiB for Brewer and 72 MiB for the turbofan, within the
+shared budget.
+
+### Viewport replay
+
+The UI test replayed the same two full scenes in isolated Electron profiles
+with Mesa llvmpipe at 930 × 884 pixels. The viewer batches synchronous redraws
+in a microtask. Changing the grid or axes also skips reapplying visibility for
+every component. Initial colour clears fell from 17 to 3 in both scenes.
+Brewer went from 10,098 to 1,782 WebGL draw calls and the turbofan from 1,989
+to 351. The viewport pixels matched after six grid toggles per run.
+
+Brewer's median `viewport_seconds` across two launches per version went from
+5.02 s to 1.24 s. A grid toggle measured through two animation frames and a
+synchronous pixel readback took a median 2.00 s before and 0.76 s after on
+Brewer, and 2.34 s before and 0.87 s after on the turbofan. These measurements
+isolate redraw work on a software renderer. Hardware GPU timings will differ.
+
+## Earlier native-only Brewer benchmark
 
 With the implementation enabled, one cold worker took **26.905 s**; three
 subsequent fresh workers took **6.418, 6.511 and 6.706 s** (warm median
@@ -217,7 +302,7 @@ with ten threads and 641 MiB with one. This is not a measurement of the whole
 application or a diagnosis of an OOM: Electron, the GPU, other applications and
 up to three retained variant workers have separate memory costs.
 
-Thread tuning is deliberately **not a universal new default**. A single comparison
+This earlier experiment used the same thread count for both phases. A single comparison
 on the 39-component turbofan example took 27.93 s with ten threads and 44.97 s
 with one; its geometry construction and tessellation benefited from parallelism.
 The four-component shaft-support example took 1.21 s and 1.17 s respectively.
@@ -283,18 +368,14 @@ five-second application-launch measurements. Peak worker RSS remained about
 
 These were the initial prototype measurements. The persistent native cache
 described above now implements revision invalidation, corruption recovery,
-atomic publication and bounded storage. Incremental dependency tracking and
-persistent display meshes remain separate work.
+atomic publication and bounded storage. Paired display caching is described
+above. Open areas of investigation include the following.
 
-The next architectural steps, in order, are:
-
-1. Extend native caching to display meshes for unchanged project revisions,
-   avoiding repeated tessellation as well as native construction.
-2. Track dependencies per body/feature so editing a bracket reuses an unchanged
+1. Track dependencies per body/feature so editing a bracket reuses an unchanged
    gear. Arbitrary Python closures and module globals make a callable's name or
    `repr` insufficient as a cache key. Use explicit build inputs/dependencies or
    conservative invalidation where dependencies cannot be established.
-3. Present saved display geometry while native geometry becomes available, and
+2. Present saved display geometry while native geometry becomes available, and
    rebuild independent missing parts with a bounded worker pool. Parallelism
    needs a memory budget; the measured single-worker RSS rules out casually
    starting a worker for every CPU on a large project.

@@ -45,3 +45,30 @@ def test_touching_or_disjoint_site_is_not_material_removal(x):
 def test_cut_cannot_consume_entire_body():
     with pytest.raises(ValueError, match='valid material-removing cut'):
         _cut(box(), ((cq.Solid.makeBox(12, 12, 12, (-1, -1, -1)),),))
+
+
+def test_feature_pipeline_checks_a_built_in_cut_once(monkeypatch):
+    from cadkit import Frame, Hole
+    from cadkit.design.parts import apply_features
+
+    checked = []
+    original = cq.Shape.isValid
+    def count(shape):
+        checked.append(shape)
+        return original(shape)
+
+    monkeypatch.setattr(cq.Shape, 'isValid', count)
+    result = apply_features('block', box(), {'bore': Hole(2, 5, Frame((5, 5, 0)))})
+    assert sum(item is result for item in checked) == 1
+
+
+def test_overridden_feature_still_requires_a_valid_solid():
+    from cadkit import Hole
+    from cadkit.design.parts import apply_features
+
+    class BrokenHole(Hole):
+        def apply(self, body):
+            return body.Faces()[0]
+
+    with pytest.raises(ValueError, match='block/features/bore: .*valid native'):
+        apply_features('block', box(), {'bore': BrokenHole(2, 5)})

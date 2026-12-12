@@ -261,3 +261,17 @@ def test_authored_component_envelope_metadata_qualifies_legacy_proxies():
     collision=next(f for f in r["findings"] if f["code"].startswith("collision-"))
     assert collision["status"]=="unverified"
     assert collision["evidence"]["envelope_component_ids"]==["/legacy-proxy/machine/motor"]
+
+
+def test_desktop_only_persists_builtin_hardware(monkeypatch):
+    from cadkit.mechanics import hardware_assembly
+    requests = []
+    def cache(key, build):
+        requests.append(key)
+        return build()
+    monkeypatch.setattr("cadkit.geometry_cache.cached_body", cache)
+    standard = FastenerSpec("hex_nut", "M3-0.5")
+    custom = replace(standard, factory=lambda spec: box())
+    hardware = (HardwareItem("nut", standard), HardwareItem("custom", custom))
+    hardware_assembly((bolt(hardware=hardware),))
+    assert requests == ["hardware:" + standard.id]

@@ -163,7 +163,7 @@ jobs:
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" npm run smoke:package -- "${{ matrix.executable }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
+          name: installer-${{ matrix.platform }}-${{ matrix.arch }}
           compression-level: 0
           if-no-files-found: error
           path: |
@@ -208,7 +208,7 @@ jobs:
           ref: ${{ needs.prepare.outputs.sha }}
       - uses: actions/download-artifact@v4
         with:
-          pattern: desktop-*
+          pattern: installer-*
           path: dist
           merge-multiple: true
       - uses: actions/download-artifact@v4
@@ -238,7 +238,13 @@ jobs:
               gh release create "$RELEASE_TAG" --target "$TARGET_SHA" --draft --generate-notes
             fi
           fi
-          gh release upload "$RELEASE_TAG" dist/* --clobber
+          # A retry can retain diagnostics from failed jobs. Only publish
+          # the files selected and hashed by release_metadata.py.
+          assets=(dist/SHA256SUMS)
+          while read -r digest file; do
+            assets+=("dist/$file")
+          done < dist/SHA256SUMS
+          gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
           gh release edit "$RELEASE_TAG" --draft=false --latest
 
   publish-pypi:
