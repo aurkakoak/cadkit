@@ -9,6 +9,7 @@ from contextvars import ContextVar
 from hashlib import sha256
 from importlib import metadata
 from io import BytesIO
+from itertools import chain
 import json
 import math
 import os
@@ -22,11 +23,12 @@ from zipfile import BadZipFile, ZipFile, ZIP_STORED
 
 import cadquery as cq
 from .performance import measure
+from .display_cache import DisplayCache
 
 _active = ContextVar("cadkit_geometry_cache", default=None)
 # Binary BREP preserves curve parameters. Text round-trips can change the
 # tessellation and flag an unchanged component as modified on a cache hit.
-_FORMAT = 2
+_FORMAT = 3
 _IGNORED = {".git", ".cadkit", ".cache", ".venv", "venv", "node_modules", "__pycache__", "build", "dist"}
 _INACTIVE = {"unavailable", "inputs_changed", "unsupported"}
 _LAUNCH_ENV = {"DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN", "GIO_LAUNCHED_DESKTOP_FILE_PID",
@@ -139,6 +141,8 @@ class GeometryCache:
         self.roots = _source_roots() if roots is None else [str(Path(p).absolute()) for p in roots]
         self.initial_roots = list(self.roots)
         self.runtime = _runtime() if runtime is None else runtime
+        self.cache_display = False
+        self.display = DisplayCache(self.root, self.runtime, max_bytes)
         self.dependencies = []
         self.reader = None
         self.writer = None
@@ -225,17 +229,29 @@ class GeometryCache:
             self.previous = {}
 
     @contextmanager
-    def collect(self):
+    def collect(self, *, display=False):
+        previous, self.cache_display = self.cache_display, display
         token = _active.set(self)
         try:
             yield
         finally:
             _active.reset(token)
+            self.cache_display = previous
 
     def watched_paths(self):
         # Lazy imports need watching even when a hit skips their builders.
         return sorted(set(self.dependencies + [p for p, v in getattr(self, "inputs", {}).items()
                                                if isinstance(v, list) and p.endswith(".py")]))
+
+    def prepare_display(self, instances):
+        if self.stats["status"] in _INACTIVE or self.path is None:
+            return
+        try:
+            self.display.prepare(instances)
+        except Exception:
+            # Display caching is optional. Keep the installed tessellator's
+            # normal behaviour if its cache is unavailable.
+            self.display.stats["unavailable"] = True
 
     def body(self, key, build):
         if self.stats["status"] in _INACTIVE or self.path is None:
@@ -252,12 +268,7 @@ class GeometryCache:
                     data = self.reader.read(filename)
                     if sha256(data).hexdigest() != record["sha256"]:
                         raise ValueError("Cached body checksum changed")
-                    model = cq.Shape.importBin(BytesIO(data))
-                    volume = model.Volume()
-                    if (not model.isValid() or record["solids"] < 1 or len(model.Solids()) != record["solids"]
-                            or not math.isfinite(volume)
-                            or not math.isclose(volume, record["volume"], rel_tol=1e-10, abs_tol=1e-6)):
-                        raise ValueError("Invalid cached native solid")
+                    model = self._with_display(record, lambda: self._checked_body(data, record))
                 self.stats["hits"] += 1
                 self.stats["bytes_read"] += len(data)
                 self.records[key] = record
@@ -271,7 +282,24 @@ class GeometryCache:
             self.stats["misses"] += 1
             model = build()
         self._store(key, model)
+        if key in self.records:
+            return self._with_display(self.records[key], lambda: model)
         return model
+
+    @staticmethod
+    def _checked_body(data, record):
+        model = cq.Shape.importBin(BytesIO(data))
+        volume = model.Volume()
+        if (not model.isValid() or record["solids"] < 1 or len(model.Solids()) != record["solids"]
+                or not math.isfinite(volume)
+                or not math.isclose(volume, record["volume"], rel_tol=1e-10, abs_tol=1e-6)):
+            raise ValueError("Invalid cached native solid")
+        return model
+
+    def _with_display(self, record, fallback):
+        if not self.cache_display:
+            return fallback()
+        return self.display.body(record, self._checked_body, fallback)
 
     def _store(self, key, model):
         if not isinstance(model, cq.Shape):
@@ -335,6 +363,10 @@ class GeometryCache:
                         return
                     os.replace(self.temporary, self.path)
                     self.temporary = None
+                try:
+                    self.display.finish()
+                except Exception:
+                    self.display.stats["unavailable"] = True
                 self._prune()
                 self.stats["status"] = "warm" if self.stats["hits"] and not self.stats["misses"] else (
                     "partial" if self.stats["hits"] else "cold")
@@ -345,7 +377,7 @@ class GeometryCache:
 
     def _prune(self):
         files = []
-        for path in self.root.glob("*.zip"):
+        for path in chain(self.root.glob("*.zip"), self.display.root.glob("*.mesh")):
             try:
                 stat = path.stat()
                 if path.name.startswith(".pending-"):
@@ -362,7 +394,7 @@ class GeometryCache:
             except OSError:
                 continue
         total = sum(size for _, size, _ in files)
-        for _, size, path in sorted(files):
+        for _, size, path in sorted(files, key=lambda f: (f[2].suffix == ".zip", f[0])):
             if total <= self.max_bytes:
                 break
             try:
@@ -372,6 +404,7 @@ class GeometryCache:
                 continue
 
     def close(self):
+        self.display.clear()
         for archive in (self.reader, self.writer):
             if archive is not None:
                 try:

@@ -409,3 +409,95 @@ def test_desktop_launch_tokens_do_not_invalidate_geometry(inputs, monkeypatch):
     monkeypatch.setenv('GIO_LAUNCHED_DESKTOP_FILE_PID', '456')
     cached, _, _ = run(inputs)
     assert cached.stats['hits'] == 1
+
+
+@pytest.fixture
+def fresh_viewer():
+    """Simulate fresh workers without sharing the tessellator's in-memory LRU."""
+    from ocp_tessellate.tessellator import tessellate
+    tessellate.cache.clear()
+    yield tessellate.cache.clear
+    tessellate.cache.clear()
+
+
+def test_curved_native_and_display_buffers_restore_together(inputs, fresh_viewer):
+    model = project(lambda: cq.Solid.makeCylinder(3, 9))
+    first, cold, _ = run(inputs, model)
+    assert first.display.stats['writes'] == 1
+    fresh_viewer()
+    second, warm, session = run(inputs, model)
+    assert second.display.stats['hits'] == 1
+    assert second.display.stats['writes'] == 0
+    assert warm['shapes'] == cold['shapes']
+    assert warm['components'] == cold['components']
+    assert len(session.models) == 2
+    assert all(body.isValid() for body in session.models.values())
+
+
+def test_display_reuse_requires_identical_local_geometry_and_runtime(inputs, fresh_viewer):
+    source, _ = inputs
+    run(inputs)
+    (source/'project.py').write_text('# a different revision\n')
+    fresh_viewer()
+    edited, _, _ = run(inputs)
+    assert edited.stats['misses'] == 1
+    assert edited.display.stats['hits'] == 1
+    fresh_viewer()
+    different, _, _ = run(inputs, runtime='runtime-2')
+    assert different.display.stats['hits'] == 0
+    fresh_viewer()
+    (source/'project.py').write_text('# changed geometry at the same path\n')
+    changed, scene, _ = run(inputs, project(lambda: cq.Solid.makeBox(7, 3, 4)))
+    assert changed.display.stats['hits'] == 0
+    assert scene['components'][0]['size'] == pytest.approx([7, 3, 4])
+
+
+def test_damaged_display_keeps_native_hit_and_repairs_mesh(inputs, fresh_viewer):
+    first, cold, _ = run(inputs)
+    entry, = first.display.root.glob('*.mesh')
+    entry.write_bytes(b'broken')
+    fresh_viewer()
+    second, restored, _ = run(inputs)
+    assert second.stats['hits'] == 1
+    assert second.display.stats['corruptions'] == second.display.stats['writes'] == 1
+    assert restored['shapes'] == cold['shapes']
+    fresh_viewer()
+    third, _, _ = run(inputs)
+    assert third.display.stats['hits'] == 1
+
+
+def test_tight_budget_keeps_native_archive_before_optional_mesh(inputs, fresh_viewer):
+    cache, _, _ = run(inputs)
+    budget = cache.path.stat().st_size + 1
+    fresh_viewer()
+    warm, _, _ = run(inputs, max_bytes=budget)
+    assert warm.stats['hits'] == 1
+    assert warm.path.exists()
+    assert sum(p.stat().st_size for p in inputs[1].rglob('*') if p.is_file()) <= budget
+
+
+def test_mesh_reuse_recomputes_placement_colour_and_selection_ids(inputs, fresh_viewer):
+    _, original, _ = run(inputs)
+    fresh_viewer()
+    (inputs[0]/'project.py').write_text('# moved the part and changed its finish\n')
+    moved = ck.Assembly('relocated')
+    block = ck.Part('block', lambda: cq.Solid.makeBox(2, 3, 4), ck.FDM('PETG'))
+    moved.fix(moved.add('new-name', block, color=(0, 1, 0)), at=ck.Frame((42, 0, 0)))
+    cache, scene, _ = run(inputs, moved.as_project())
+    assert cache.stats['misses'] == cache.display.stats['hits'] == 1
+    assert scene['shapes']['instances'] == original['shapes']['instances']
+    component, = scene['components']
+    assert component['id'] == '/relocated/new-name'
+    assert component['color'] == '#00ff00'
+    assert component['bounds'][0][0] == pytest.approx(42, abs=1e-6)
+
+
+def test_display_cache_key_includes_requested_tessellation(inputs, fresh_viewer, monkeypatch):
+    from cadkit.display_cache import SETTINGS
+    run(inputs)
+    fresh_viewer()
+    monkeypatch.setitem(SETTINGS, 'angular_tolerance', 0.1)
+    cache, _, _ = run(inputs)
+    assert cache.stats['hits'] == 1
+    assert cache.display.stats['misses'] == cache.display.stats['writes'] == 1
+    assert cache.display.stats['hits'] == 0

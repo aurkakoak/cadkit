@@ -15,6 +15,15 @@ from .frames import Frame, positive
 _OVERSHOOT = 0.1
 
 
+_checked_cuts = set()
+
+
+def _checked_cut(apply):
+    """Register implementations returning the solid already validated by _cut."""
+    _checked_cuts.add(apply)
+    return apply
+
+
 def _points(pattern):
     return pattern.points if pattern is not None else ((0.0, 0.0),)
 
@@ -108,6 +117,7 @@ class Hole:
         return tuple((_cylinder(self.diameter, self.depth, self.at, p, through=self.through),)
                      for p in _points(self.pattern))
 
+    @_checked_cut
     def apply(self, body):
         return _cut(body, self.cutters())
 
@@ -237,6 +247,7 @@ class TappedHole:
             if self.thread_depth > self.depth:
                 raise ValueError("Thread depth cannot exceed pilot hole depth")
 
+    @_checked_cut
     def apply(self, body):
         return Hole(self.pilot_diameter, self.depth, self.at, self.pattern).apply(body)
 
@@ -291,6 +302,7 @@ class BearingSeat:
     def diameter(self):
         return self.nominal_diameter + self.allowance
 
+    @_checked_cut
     def apply(self, body):
         return Hole(self.diameter, self.depth, self.at, self.pattern, self.through).apply(body)
 
@@ -325,6 +337,7 @@ class Slot:
         if self.length < self.width:
             raise ValueError("Slot length must be at least its width")
 
+    @_checked_cut
     def apply(self, body):
         sites = []
         for x, y in _points(self.pattern):
@@ -366,6 +379,7 @@ class NutPocket:
         if not self.thread:
             raise ValueError("Nut pocket requires a thread designation")
 
+    @_checked_cut
     def apply(self, body):
         sites = []
         for x, y in _points(self.pattern):
@@ -441,6 +455,7 @@ class SealGroove:
         if self.section_radius >= self.mean_radius:
             raise ValueError("Seal section radius must be smaller than its mean radius")
 
+    @_checked_cut
     def apply(self, body):
         cutter = cq.Solid.makeTorus(self.mean_radius, self.section_radius).moved(self.at.location)
         return _cut(body, ((cutter,),))
