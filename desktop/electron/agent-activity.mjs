@@ -31,6 +31,7 @@ export function isReadOnlyMethod(method, params = {}) {
       "inspect_inserts",
       "query_geometry",
       "design_inputs",
+      "plan_design",
       "check_requirements",
       "mechanical_report",
       "screenshot",
@@ -141,6 +142,8 @@ export function describeAction(method, params = {}, reason) {
       return "Inspect geometry";
     case "query_geometry":
       return "Find " + params.kind + "s";
+    case "plan_design":
+      return "Plan rebuild";
     case "design_inputs":
       return "Design inputs";
     case "check_requirements":

@@ -27,6 +27,7 @@ class DisplayCache:
         self.root = root / "display"
         self.runtime = runtime
         self.budget = budget
+        self.read_only = False
         self.owners = {}
         self.pending = {}
         self.stats = {"hits": 0, "misses": 0, "writes": 0, "corruptions": 0,
@@ -85,7 +86,8 @@ class DisplayCache:
                 or mesh["vertices"].size % 3 or mesh["triangles"].size % 3
                 or mesh["vertices"].size != mesh["normals"].size):
             raise ValueError("Invalid display data")
-        os.utime(path, None)
+        if not self.read_only:
+            os.utime(path, None)
         self.stats["bytes_read"] += size
         return mesh, brep.tobytes()
 
@@ -112,7 +114,7 @@ class DisplayCache:
         self.owners.clear()
 
     def finish(self):
-        if not self.pending:
+        if self.read_only or not self.pending:
             return
         from ocp_tessellate.tessellator import tessellate
         with measure("display_write"):

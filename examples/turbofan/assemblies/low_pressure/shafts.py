@@ -1,6 +1,6 @@
 """LP shafts and their end fittings, each built around its own local datum."""
 
-from functools import lru_cache, partial
+from functools import lru_cache
 import math
 
 import cadquery as cq
@@ -32,9 +32,8 @@ from .dimensions import (
 
 
 @lru_cache(maxsize=16)
-def front_shaft_body(fit: ShaftFit, dimensions: Dimensions) -> cq.Shape:
-    shaft = d_shaft(fit.shaft_radius, fit.shaft_flat, FRONT_SHAFT_LENGTH)
-    width = dimensions.coupling_socket_width
+def front_shaft_body(radius: float, flat: float, width: float) -> cq.Shape:
+    shaft = d_shaft(radius, flat, FRONT_SHAFT_LENGTH)
     socket = cq.Solid.makeBox(
         COUPLING_DEPTH + COUPLING_ROOT_OVERLAP,
         width,
@@ -45,9 +44,8 @@ def front_shaft_body(fit: ShaftFit, dimensions: Dimensions) -> cq.Shape:
 
 
 @lru_cache(maxsize=16)
-def rear_shaft_body(fit: ShaftFit, dimensions: Dimensions) -> cq.Shape:
-    shaft = d_shaft(fit.shaft_radius, fit.shaft_flat, REAR_SHAFT_LENGTH)
-    width = dimensions.coupling_tongue_width
+def rear_shaft_body(radius: float, flat: float, width: float) -> cq.Shape:
+    shaft = d_shaft(radius, flat, REAR_SHAFT_LENGTH)
     tongue = cq.Solid.makeBox(
         COUPLING_DEPTH + COUPLING_ROOT_OVERLAP,
         width,
@@ -63,7 +61,9 @@ def make_front_shaft(fit: ShaftFit, dimensions: Dimensions) -> ck.Part:
         raise ValueError("The coupling socket must leave a wall inside the D shaft")
     return ck.Part(
         "lp-shaft-front",
-        body=partial(front_shaft_body, fit, dimensions),
+        body=ck.recipe(
+            front_shaft_body, fit.shaft_radius, fit.shaft_flat, dimensions.coupling_socket_width
+        ),
         manufacture=ck.FDM("PLA", print_rotation=(0, 90, 0)),
         group="LP spool",
         description="Front D shaft with a square coupling socket",
@@ -86,7 +86,9 @@ def make_front_shaft(fit: ShaftFit, dimensions: Dimensions) -> ck.Part:
 def make_rear_shaft(fit: ShaftFit, dimensions: Dimensions) -> ck.Part:
     return ck.Part(
         "lp-shaft-rear",
-        body=partial(rear_shaft_body, fit, dimensions),
+        body=ck.recipe(
+            rear_shaft_body, fit.shaft_radius, fit.shaft_flat, dimensions.coupling_tongue_width
+        ),
         manufacture=ck.FDM("PLA", print_rotation=(0, 90, 0)),
         group="LP spool",
         description="Rear D shaft with a square coupling tongue",
@@ -128,7 +130,7 @@ TAILCONE_SOCKET_DEPTH = 4.0
 def make_spinner(fit: ShaftFit) -> ck.Part:
     return ck.Part(
         "fan-spinner",
-        body=partial(revolve, SPINNER_PROFILE),
+        body=ck.recipe(revolve, SPINNER_PROFILE),
         manufacture=ck.FDM("PLA", print_rotation=(0, 90, 0)),
         group="LP spool",
         description="Conical inlet spinner with a blind keyed socket",
@@ -147,7 +149,7 @@ def make_spinner(fit: ShaftFit) -> ck.Part:
 def make_tailcone(fit: ShaftFit) -> ck.Part:
     return ck.Part(
         "exhaust-tailcone",
-        body=partial(revolve, TAILCONE_PROFILE),
+        body=ck.recipe(revolve, TAILCONE_PROFILE),
         manufacture=ck.FDM("PLA", print_rotation=(0, 90, 0)),
         group="LP spool",
         description="Rear hand-turn cone with a blind keyed socket",
@@ -166,7 +168,7 @@ def make_tailcone(fit: ShaftFit) -> ck.Part:
 def make_spacer(spacer: Spacer, fit: ShaftFit) -> ck.Part:
     return ck.Part(
         spacer.name,
-        body=partial(cylinder, spacer.outer_radius, spacer.length),
+        body=ck.recipe(cylinder, spacer.outer_radius, spacer.length),
         manufacture=ck.FDM("PLA", print_rotation=(0, 90, 0)),
         group="LP spool",
         description="Removable keyed axial spacer",

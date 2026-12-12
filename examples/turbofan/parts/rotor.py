@@ -5,7 +5,7 @@ shape, while a stage's station is used only by the containing assembly.
 """
 
 from dataclasses import dataclass
-from functools import lru_cache, partial
+from functools import lru_cache
 import math
 
 import cadquery as cq
@@ -147,7 +147,7 @@ def make_rotor(stage: RotorStage, fit: ShaftFit, *, group: str) -> RotorDefiniti
         raise ValueError(f"{stage.name}: the keyed bore must leave material in the hub")
     part = ck.Part(
         stage.name,
-        body=partial(rotor_blank, stage),
+        body=ck.recipe(rotor_blank, stage),
         manufacture=ck.FDM("PLA", print_rotation=(0, 90, 0)),
         group=group,
         description=f"{stage.blade_count} swept blades on a keyed hub",

@@ -1,5 +1,8 @@
 """CLI and desktop entry points for the TF-300 educational turbofan."""
 
+from pathlib import Path
+from functools import partial
+
 import cadkit as ck
 
 from .assembly import make_assembly
@@ -45,5 +48,17 @@ def make_project(
     )
 
 
-PROJECT = make_project()
-OPEN_PROJECT = make_project(covers=False)
+def editable_project(*, covers):
+    return ck.design_project(
+        partial(make_project, covers=covers),
+        Path(__file__).with_name("dimensions.cadkit.json"),
+        engine=EngineDimensions(),
+        lp_fit=LOW_PRESSURE_FIT,
+        hp_fit=HIGH_PRESSURE_FIT,
+        low_pressure=LowPressureDimensions(),
+        stand=StandDimensions(),
+    )
+
+
+PROJECT = editable_project(covers=True)
+OPEN_PROJECT = editable_project(covers=False)

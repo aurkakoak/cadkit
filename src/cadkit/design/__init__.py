@@ -21,3 +21,7 @@ __all__ = ["CaptiveNutFastening", "SetScrew", "Frame", "PolarPattern", "Part", "
            "PointPattern", "Rigid", "Revolute", "Slider", "ThreadedMount", "InsertBoss",
            "Hole", "CounterboredHole", "CountersunkHole", "TappedHole", "BearingSeat",
            "Slot", "NutPocket", "DBore", "SealGroove", "Boss", "Instance", "ComponentRef", "MountFeature", "Dimensions", "input"]
+
+from .inputs import design_project
+from .recipe import recipe
+__all__ += ["design_project", "recipe"]

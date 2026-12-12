@@ -3,7 +3,7 @@ import { Plus, RefreshCw, Trash2, X } from "lucide-react";
 const Comparison = lazy(() =>
   import("./Comparison").then((m) => ({ default: m.Comparison })),
 );
-import type { Review, Reading, Rule, Snapshot, Theme } from "./types";
+import type { Rebuild, Review, Reading, Rule, Snapshot, Theme } from "./types";
 
 const metrics = {
   min_gap: "Gap ≥",
@@ -36,7 +36,15 @@ function Result({ item }: { item: Reading }) {
 
 type InputFile = {
   file: string;
-  dimensions: { name: string; line: number; value: number }[];
+  typed?: boolean;
+  dimensions: {
+    name: string;
+    line?: number;
+    value: number | string | boolean;
+    type?: string;
+    description?: string;
+    unit?: string;
+  }[];
 };
 type View = { id?: string; against?: string };
 type Run = (fn: () => Promise<void>) => void;
@@ -130,6 +138,34 @@ function NewRule({
   );
 }
 
+function Decisions({ data }: { data: Rebuild }) {
+  if (data.status === "disabled" || data.status === "unavailable")
+    return <small>Cache unavailable</small>;
+  return (
+    <details className="rebuild-decisions">
+      <summary>
+        {data.build.length} build · {data.resume.length} resume ·{" "}
+        {data.reuse.length} reuse · {data.moved.length} moved
+        {data.seconds != null && " · " + data.seconds.toFixed(2) + " s"}
+      </summary>
+      {[...data.build, ...data.resume, ...data.reuse].map((id) => {
+        const decision = data.definitions[id];
+        return (
+          <div key={id}>
+            {id} ·{" "}
+            {decision.resume_at
+              ? "Resume at " + decision.resume_at
+              : decision.reason}
+          </div>
+        );
+      })}
+      {data.moved.map((id) => (
+        <div key={"move-" + id}>{id} · moved</div>
+      ))}
+    </details>
+  );
+}
+
 function NewProposal({
   scene,
   run,
@@ -139,6 +175,8 @@ function NewProposal({
   run: Run;
   onView: (v: View) => void;
 }) {
+  const [plan, setPlan] = useState<Rebuild>();
+  const version = useRef(0);
   const [files, setFiles] = useState<InputFile[] | null>(null);
   const [file, setFile] = useState("");
   const [error, setError] = useState("");
@@ -156,21 +194,46 @@ function NewProposal({
   if (!files) return <span>Loading…</span>;
   if (!files.length && !variants.length)
     return <p>No editable dimensions or variants.</p>;
-  const dimensions = files.find((f) => f.file === file)?.dimensions;
+  const input = files.find((f) => f.file === file);
+  const dimensions = input?.dimensions;
   return (
     <form
       className="new-proposal"
+      onChange={() => {
+        version.current++;
+        setPlan(undefined);
+      }}
       onSubmit={(e) => {
         e.preventDefault();
-        const data = new FormData(e.currentTarget);
+        const form = e.currentTarget;
+        const preview =
+          (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ===
+          "plan";
+        if (
+          preview &&
+          dimensions?.some(
+            (d) =>
+              !(
+                form.elements.namedItem("param-" + d.name) as HTMLInputElement
+              ).reportValidity(),
+          )
+        )
+          return;
+        const data = new FormData(form);
         const params = dimensions
           ? {
               file,
               values: Object.fromEntries(
-                dimensions.map((d) => [
-                  d.name,
-                  Number(data.get("param-" + d.name)),
-                ]),
+                dimensions.flatMap((d) => {
+                  const raw = data.get("param-" + d.name);
+                  const value =
+                    d.type === "bool"
+                      ? raw === "true"
+                      : d.type === "str"
+                        ? raw
+                        : Number(raw);
+                  return value === d.value ? [] : [[d.name, value]];
+                }),
               ),
             }
           : {
@@ -179,6 +242,15 @@ function NewProposal({
               ),
             };
         run(async () => {
+          if (preview) {
+            const token = ++version.current;
+            const next = await window.cadkit.design("plan_design", {
+              revision: scene.revision,
+              ...params,
+            });
+            if (version.current === token) setPlan(next);
+            return;
+          }
           const result = await window.cadkit.design("propose_design", {
             revision: scene.revision,
             name: data.get("name"),
@@ -206,20 +278,40 @@ function NewProposal({
           ))}
           {!!variants.length && <option value="">Variants</option>}
         </select>
+        {input?.typed && (
+          <button value="plan" formNoValidate>
+            Plan
+          </button>
+        )}
         <button className="primary-button">Build</button>
       </div>
+      {plan && <Decisions data={plan} />}
       <div className="design-dimensions" key={file}>
         {dimensions
           ? dimensions.map((d) => (
-              <label key={d.name} title={file + ":" + d.line}>
+              <label
+                key={d.name}
+                title={d.description || (d.line && file + ":" + d.line) || file}
+              >
                 {d.name}
-                <input
-                  type="number"
-                  required
-                  step="any"
-                  name={"param-" + d.name}
-                  defaultValue={d.value}
-                />
+                {d.unit && " (" + d.unit + ")"}
+                {d.type === "bool" ? (
+                  <select
+                    name={"param-" + d.name}
+                    defaultValue={String(d.value)}
+                  >
+                    <option value="true">True</option>
+                    <option value="false">False</option>
+                  </select>
+                ) : (
+                  <input
+                    type={d.type === "str" ? "text" : "number"}
+                    required={d.type !== "str"}
+                    step={d.type === "int" ? "1" : "any"}
+                    name={"param-" + d.name}
+                    defaultValue={String(d.value)}
+                  />
+                )}
               </label>
             ))
           : variants.map(([key, v]) => (
@@ -484,9 +576,11 @@ export function ReviewDialog({
                         {p && (
                           <>
                             <small>{p.file ?? "Variants"}</small>
+                            {p.rebuild && <Decisions data={p.rebuild} />}
                             {p.changes.map((c) => (
                               <div key={c.name}>
-                                {c.name} · {c.before} → {c.after}
+                                {c.name} · {String(c.before)} →{" "}
+                                {String(c.after)}
                               </div>
                             ))}
                             {[...p.modified, ...p.added, ...p.removed].map(

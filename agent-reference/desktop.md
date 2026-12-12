@@ -59,8 +59,15 @@ the file and repeats the checks. `cadkit --project project:PROJECT requirements`
 runs them without the desktop. Keep the JSON file under `cadkit-requirements/`
 with the model. Editing the rules expires open proposals.
 
-For an alternative, call `design_inputs` first. Pass a returned file and its
-uppercase literal names to `propose_design`. For a variant experiment, pass
+For an alternative, call `design_inputs` first. Prefer a file marked `typed`.
+Use exact scoped names, units, types and limits. Call `plan_design` with
+`revision`, `file` and changed `values` to predict local builds, feature restarts,
+reuse and moved occurrences. A plan does not prove fit. Add `name` and call
+`propose_design` to build. Check `rebuild.definitions` for actual decisions
+and reasons. An unchanged body can move. Trials read the live cache without
+writing to it. Only desktop confirmation saves the JSON overrides.
+For Python files pass the returned uppercase numeric names directly to
+`propose_design`. For a variant experiment, pass
 `selection` instead. Use a stable agent identity and the same live revision.
 
 ```json

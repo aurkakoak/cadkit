@@ -1,7 +1,6 @@
 """Manufactured housing definitions; installation belongs to the engine assembly."""
 
 from dataclasses import dataclass
-from functools import partial
 
 import cadkit as ck
 
@@ -25,7 +24,7 @@ class HousingParts:
 def make_parts() -> HousingParts:
     inlet = ck.Part(
         "inlet-lip",
-        body=partial(inlet_body, INLET_LIP),
+        body=ck.recipe(inlet_body, INLET_LIP),
         manufacture=ck.FDM("PLA", print_rotation=(0, 90, 0)),
         group="Casing",
         ports={"axis": axis_frame()},
@@ -33,7 +32,7 @@ def make_parts() -> HousingParts:
     )
     front_shell = ck.Part(
         "nacelle-front-lower",
-        body=partial(shell_body, FRONT_NACELLE),
+        body=ck.recipe(shell_body, FRONT_NACELLE),
         manufacture=ck.FDM("PLA", print_rotation=(90, 0, 0)),
         group="Casing",
         ports={"axis": axis_frame()},
@@ -41,7 +40,7 @@ def make_parts() -> HousingParts:
     )
     rear_shell = ck.Part(
         "nacelle-rear-lower",
-        body=partial(shell_body, REAR_NACELLE),
+        body=ck.recipe(shell_body, REAR_NACELLE),
         manufacture=ck.FDM("PLA", print_rotation=(90, 0, 0)),
         group="Casing",
         ports={"axis": axis_frame()},
@@ -49,7 +48,7 @@ def make_parts() -> HousingParts:
     )
     front_cover = ck.Part(
         "nacelle-front-cover",
-        body=partial(shell_body, FRONT_NACELLE, upper=True),
+        body=ck.recipe(shell_body, FRONT_NACELLE, upper=True),
         manufacture=ck.FDM("PLA", print_rotation=(-90, 0, 0)),
         group="Covers",
         ports={"axis": axis_frame()},
@@ -58,7 +57,7 @@ def make_parts() -> HousingParts:
     )
     rear_cover = ck.Part(
         "nacelle-rear-cover",
-        body=partial(shell_body, REAR_NACELLE, upper=True),
+        body=ck.recipe(shell_body, REAR_NACELLE, upper=True),
         manufacture=ck.FDM("PLA", print_rotation=(-90, 0, 0)),
         group="Covers",
         ports={"axis": axis_frame()},
@@ -67,7 +66,7 @@ def make_parts() -> HousingParts:
     )
     nozzle = ck.Part(
         "exhaust-nozzle",
-        body=partial(nozzle_body, NOZZLE_SECTION),
+        body=ck.recipe(nozzle_body, NOZZLE_SECTION),
         manufacture=ck.FDM("PLA", print_rotation=(90, 0, 0)),
         group="Casing",
         ports={"axis": axis_frame()},
@@ -75,7 +74,7 @@ def make_parts() -> HousingParts:
     )
     nozzle_cover = ck.Part(
         "exhaust-upper-cover",
-        body=partial(nozzle_body, NOZZLE_SECTION, upper=True),
+        body=ck.recipe(nozzle_body, NOZZLE_SECTION, upper=True),
         manufacture=ck.FDM("PLA", print_rotation=(-90, 0, 0)),
         group="Covers",
         ports={"axis": axis_frame()},

@@ -1,7 +1,7 @@
 """Local stand bodies and manufacturing intent; the assembly places the stand."""
 
 from dataclasses import dataclass
-from functools import lru_cache, partial
+from functools import lru_cache
 
 import cadquery as cq
 import cadkit as ck
@@ -44,8 +44,9 @@ def base_body(dimensions: StandDimensions) -> cq.Shape:
 
 @lru_cache(maxsize=None)
 def saddle_body(
-    dimensions: StandDimensions,
-    engine: EngineDimensions,
+    saddle_thickness: float,
+    saddle_width: float,
+    local_axis_height: float,
     station: float,
     profile: ShellProfile,
 ) -> cq.Shape:
@@ -56,20 +57,21 @@ def saddle_body(
     or separately rounded nacelle radius determines the finished saddle.
     """
     stations = profile.stations_between(
-        station - dimensions.saddle_thickness / 2,
-        station + dimensions.saddle_thickness / 2,
+        station - saddle_thickness / 2,
+        station + saddle_thickness / 2,
     )
     radii = tuple(profile.outer_radius_at(x) for x in stations)
-    if dimensions.saddle_width / 2 >= min(radii):
+    if saddle_width / 2 >= min(radii):
         raise ValueError("The complete saddle width must lie below the nacelle's lower half")
-    local_axis_height = engine.axis_height - dimensions.socket_floor
     if local_axis_height <= max(radii):
-        raise ValueError("The engine axis must leave positive saddle height above the socket floor")
+        raise ValueError(
+            "The engine axis must leave positive saddle height above the socket floor"
+        )
     blank = cq.Solid.makeBox(
-        dimensions.saddle_thickness,
-        dimensions.saddle_width,
+        saddle_thickness,
+        saddle_width,
         local_axis_height,
-        (-dimensions.saddle_thickness / 2, -dimensions.saddle_width / 2, 0),
+        (-saddle_thickness / 2, -saddle_width / 2, 0),
     )
     section = (
         ((profile.start - station, 0),)
@@ -90,7 +92,7 @@ class StandParts:
 def make_parts(dimensions: StandDimensions, engine: EngineDimensions) -> StandParts:
     base = ck.Part(
         "display-base",
-        body=partial(base_body, dimensions),
+        body=ck.recipe(base_body, dimensions),
         manufacture=ck.FDM("PLA"),
         group="Display",
         description=f"{dimensions.base_length:g} × {dimensions.base_width:g} mm base with two keyed saddle sockets",
@@ -101,7 +103,14 @@ def make_parts(dimensions: StandDimensions, engine: EngineDimensions) -> StandPa
     )
     front_saddle = ck.Part(
         "front-saddle",
-        body=partial(saddle_body, dimensions, engine, FRONT_SADDLE_X, FRONT_NACELLE),
+        body=ck.recipe(
+            saddle_body,
+            dimensions.saddle_thickness,
+            dimensions.saddle_width,
+            engine.axis_height - dimensions.socket_floor,
+            FRONT_SADDLE_X,
+            FRONT_NACELLE,
+        ),
         manufacture=ck.FDM("PLA", print_rotation=(90, 0, 0)),
         group="Display",
         description="Removable inlet saddle, clearance in base socket",
@@ -109,7 +118,14 @@ def make_parts(dimensions: StandDimensions, engine: EngineDimensions) -> StandPa
     )
     rear_saddle = ck.Part(
         "rear-saddle",
-        body=partial(saddle_body, dimensions, engine, REAR_SADDLE_X, REAR_NACELLE),
+        body=ck.recipe(
+            saddle_body,
+            dimensions.saddle_thickness,
+            dimensions.saddle_width,
+            engine.axis_height - dimensions.socket_floor,
+            REAR_SADDLE_X,
+            REAR_NACELLE,
+        ),
         manufacture=ck.FDM("PLA", print_rotation=(90, 0, 0)),
         group="Display",
         description="Removable exhaust saddle",

@@ -185,6 +185,9 @@ class Part:
     def build(self):
         """Build in design coordinates. No assembly or print pose enters here."""
         body = apply_features(self.name, definition_body(self.body()), self.features)
+        return self._finish(body)
+
+    def _finish(self, body):
         if self.finalize is not None:
             if isinstance(body, Mesh):
                 raise ValueError(f"{self.name}: Mesh bodies do not support native finalization")

@@ -4,13 +4,12 @@ from functools import lru_cache
 
 import cadquery as cq
 
-from ...dimensions import ShaftFit
 from ...geometry import annulus, lower_half
 from .specifications import GuideRow
 
 
 @lru_cache(maxsize=None)
-def guide_body(spec: GuideRow, hp_fit: ShaftFit) -> cq.Shape:
+def guide_body(spec: GuideRow, shaft_radius: float) -> cq.Shape:
     rim = lower_half(
         annulus(
             spec.outer_radius,
@@ -21,7 +20,7 @@ def guide_body(spec: GuideRow, hp_fit: ShaftFit) -> cq.Shape:
     inner = lower_half(
         annulus(
             spec.hub_radius,
-            hp_fit.shaft_radius + spec.shaft_clearance,
+            shaft_radius + spec.shaft_clearance,
             spec.thickness,
         )
     )

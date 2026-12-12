@@ -326,3 +326,144 @@ PROJECT = ck.Variants(make).project()
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("typed concurrent proposals plan, checkpoint, compare and apply independently", async () => {
+  test.setTimeout(120000);
+  const dir = await mkdtemp(path.join(os.tmpdir(), "cadkit-typed-"));
+  const file = "sizes.cadkit.json";
+  const source = `
+from dataclasses import dataclass
+import cadkit as ck
+import cadquery as cq
+
+@dataclass(frozen=True,kw_only=True)
+class Sizes(ck.Dimensions):
+    diameter: float = ck.input(3.0,gt=0,unit="mm")
+    offset: int = ck.input(20,gt=0,unit="mm")
+    enabled: bool = ck.input(True)
+    material: str = ck.input("PLA")
+
+def block():
+    return cq.Solid.makeBox(10,10,5)
+
+def make(*,left,right):
+    a = ck.Assembly("fixture")
+    for key,d,x in [("left",left,0),("right",right,right.offset)]:
+        holes = {"pilot":ck.Hole(d.diameter,5,ck.Frame((5,5,0)),through=True)} if d.enabled else {}
+        p = ck.Part(key,ck.recipe(block),ck.FDM(d.material),features=holes)
+        a.fix(a.add(key,p),at=ck.Frame((x,0,0)))
+    return a.as_project()
+PROJECT = ck.design_project(make,"sizes.cadkit.json",left=Sizes(),right=Sizes())
+`;
+  await writeFile(path.join(dir, file), "{}\n");
+  await writeFile(path.join(dir, "project.py"), source);
+  const app = await launchElectron({
+    args: [
+      path.resolve("."),
+      "--project-dir",
+      dir,
+      "--project",
+      "project:PROJECT",
+      "--python",
+      process.env.CADKIT_TEST_PYTHON ?? path.resolve("../.venv/bin/python"),
+    ],
+    env: { ...process.env, CADKIT_USER_DATA: path.join(dir, "profile") },
+  });
+  const clients = ["Pilot", "Layout"].map(
+    (name) => new Client({ name, version: "1" }),
+  );
+  const call = async (name: string, args = {}, index = 0) => {
+    const result = await clients[index].callTool({ name, arguments: args });
+    expect(result.isError, JSON.stringify(result)).not.toBe(true);
+    return result.structuredContent as any;
+  };
+  try {
+    const page = await app.firstWindow();
+    await expect(page.getByText("Build up to date")).toBeVisible({
+      timeout: 30000,
+    });
+    await Promise.all(
+      clients.map((c) =>
+        c.connect(
+          new StdioClientTransport({
+            command: process.execPath,
+            args: [path.resolve("electron/mcp.mjs"), "--project-dir", dir],
+          }),
+        ),
+      ),
+    );
+    const { revision } = await call("get_state");
+    const { files } = await call("design_inputs", { revision });
+    expect(files[0]).toMatchObject({ file, typed: true });
+    expect(files[0].dimensions[0]).toMatchObject({
+      name: "left.diameter",
+      type: "float",
+      unit: "mm",
+      limits: { gt: 0 },
+    });
+    const pilot = { revision, file, values: { "left.diameter": 4 } };
+    const plan = await call("plan_design", pilot);
+    expect(plan.resume).toEqual(["/fixture/left"]);
+    expect(plan.reuse).toEqual(["/fixture/right"]);
+    expect((await call("get_state")).review.proposals).toHaveLength(0);
+    const [a, b] = await Promise.all([
+      call("propose_design", { ...pilot, name: "Larger" }),
+      call(
+        "propose_design",
+        { revision, file, name: "Spread", values: { "right.offset": 27 } },
+        1,
+      ),
+    ]);
+    expect(a.rebuild.resume).toEqual(plan.resume);
+    expect(a.rebuild.definitions["/fixture/left"].resume_at).toBe("pilot");
+    expect(b.rebuild.reuse).toHaveLength(2);
+    expect(b.rebuild.moved).toEqual(["/fixture/right"]);
+    expect(await readFile(path.join(dir, file), "utf8")).toBe("{}\n");
+    await call("compare_proposals", { revision, id: a.id, against: b.id });
+    const dialog = page.getByRole("dialog", { name: "Design review" });
+    await expect(dialog).toContainText("1 resume");
+    await dialog.getByRole("button", { name: "Combine" }).click();
+    await expect(dialog.locator(".comparison-bar strong")).toContainText(
+      "Spread + Larger",
+      { timeout: 30000 },
+    );
+    await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+    await dialog.getByRole("button", { name: "Confirm" }).click();
+    expect(
+      (
+        await call("wait_for_build", {
+          afterRevision: revision,
+          waitSeconds: 30,
+        })
+      ).ready,
+    ).toBe(true);
+    expect(JSON.parse(await readFile(path.join(dir, file), "utf8"))).toEqual({
+      "left.diameter": 4,
+      "right.offset": 27,
+    });
+    expect(await readFile(path.join(dir, "project.py"), "utf8")).toBe(source);
+    expect((await call("get_state")).review.proposals).toHaveLength(0);
+    await page.getByLabel("Design review", { exact: true }).click();
+    await dialog.getByRole("button", { name: /^Proposals/ }).click();
+    await dialog.getByLabel("left.diameter (mm)").fill("3.5");
+    await dialog.getByRole("button", { name: "Plan", exact: true }).click();
+    await expect(dialog.locator(".rebuild-decisions")).toContainText(
+      "1 resume",
+    );
+    await dialog.getByLabel("left.material").fill("PETG");
+    await expect(dialog.locator(".rebuild-decisions")).toHaveCount(0);
+    await dialog.getByLabel("right.enabled").selectOption("false");
+    await dialog.getByLabel("Proposal name").fill("Solid");
+    await dialog.getByRole("button", { name: "Build", exact: true }).click();
+    await expect(dialog.locator(".comparison-bar strong")).toHaveText("Solid");
+    await expect(dialog).toContainText("true → false");
+    expect(JSON.parse(await readFile(path.join(dir, file), "utf8"))).toEqual({
+      "left.diameter": 4,
+      "right.offset": 27,
+    });
+  } finally {
+    await Promise.all(clients.map((c) => c.close()));
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
