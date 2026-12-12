@@ -5,6 +5,49 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+import { BoxGeometry, Group, Mesh } from "three";
+import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
+import { fitOverlay } from "../src/FitPanel";
+
+test("fit preview copies solids without the wide-line edge mesh", () => {
+  const solid = new Mesh(new BoxGeometry());
+  const edges = new LineSegments2();
+  const part = new Group().add(solid, edges);
+  const pair = {
+    id: "rail",
+    kind: "contact" as const,
+    gap_mm: 0,
+    overlap_mm3: 0,
+    bounds: null,
+    points: null,
+  };
+  const overlay = fitOverlay(
+    {
+      revision: "r",
+      author: "Fit",
+      ids: ["slide", "rail"],
+      envelope_ids: [],
+      samples: [{ offset: [3, 0, 0], pairs: [pair] }],
+      index: 0,
+      worst: 0,
+    },
+    { slide: part },
+    new Set(),
+  );
+  try {
+    expect(overlay.group.children).toHaveLength(1);
+    const ghost = overlay.group.children[0] as Mesh;
+    expect(ghost.geometry).toBe(solid.geometry);
+    expect(ghost.position.x).toBe(3);
+    expect(solid.position.x).toBe(0);
+  } finally {
+    overlay.dispose();
+    solid.geometry.dispose();
+    solid.material.dispose();
+    edges.geometry.dispose();
+    edges.material.dispose();
+  }
+});
 
 test("geometry instructions, saved requirements and independent agent proposals", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "cadkit-review-"));
