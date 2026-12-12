@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -61,6 +61,29 @@ function formatParamValue(value: unknown, unit: string): string {
         : String(value);
   return unit ? `${text} ${unit}` : text;
 }
+
+const ParameterGrid = memo(function ParameterGrid({
+  parameters,
+}: {
+  parameters: Snapshot["project"]["parameters"];
+}) {
+  return (
+    <div className="ctx-kv-grid ctx-parameters">
+      {parameters.map((param) => (
+        <div
+          className={param.name.length > 20 ? "ctx-kv span-2" : "ctx-kv"}
+          key={param.name}
+          title={[param.name, param.description].filter(Boolean).join("\n")}
+        >
+          <span>{param.name}</span>
+          <strong className="ctx-mono">
+            {formatParamValue(param.value, param.unit)}
+          </strong>
+        </div>
+      ))}
+    </div>
+  );
+});
 
 export function ContextSection({
   id,
@@ -880,20 +903,7 @@ export function ContextPanel(props: ContextPanelProps) {
                 badge={scene.project.parameters.length}
                 defaultOpen={true}
               >
-                <div className="ctx-kv-grid">
-                  {scene.project.parameters.map((param) => (
-                    <div
-                      className="ctx-kv"
-                      key={param.name}
-                      title={param.description || param.name}
-                    >
-                      <span>{param.name}</span>
-                      <strong className="ctx-mono">
-                        {formatParamValue(param.value, param.unit)}
-                      </strong>
-                    </div>
-                  ))}
-                </div>
+                <ParameterGrid parameters={scene.project.parameters} />
               </ContextSection>
             )}
           </div>

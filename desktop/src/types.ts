@@ -203,6 +203,15 @@ export interface BuildPerformance extends Partial<ViewportTimings> {
   component_count?: number;
   native_component_count?: number;
   unique_native_shapes?: number;
+  display_cache?: {
+    hits: number;
+    misses: number;
+    writes: number;
+    corruptions: number;
+    bytes_read: number;
+    bytes_written: number;
+    unavailable?: boolean;
+  } | null;
   geometry_cache?: {
     status: string;
     hits?: number;
@@ -214,6 +223,7 @@ export interface BuildPerformance extends Partial<ViewportTimings> {
     bytes_written?: number;
   };
   occt_threads?: number;
+  assembly_threads?: number;
   activation_seconds?: number;
 }
 export interface Snapshot {

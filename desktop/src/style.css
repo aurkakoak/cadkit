@@ -3585,6 +3585,11 @@ dd {
 .ctx-kv {
   min-width: 0;
 }
+.ctx-parameters .ctx-kv {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 28px;
+  overflow-wrap: anywhere;
+}
 .ctx-kv.span-2 {
   grid-column: 1 / -1;
 }
