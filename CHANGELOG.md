@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/aurkakoak/cadkit/compare/v0.15.0...v0.15.1) (2026-12-12)
+
+
+### Performance Improvements
+
+* accelerate assembly builds, cached reopens and viewport updates ([#13](https://github.com/aurkakoak/cadkit/issues/13)) ([9f2df3b](https://github.com/aurkakoak/cadkit/commit/9f2df3bc7ddcf344856c11ffecf7e850eb1570c3))
+
 ## [0.15.0](https://github.com/aurkakoak/cadkit/compare/v0.14.0...v0.15.0) (2026-12-12)
 
 
