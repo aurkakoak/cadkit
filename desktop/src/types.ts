@@ -287,8 +287,33 @@ export interface LauncherState {
   active: ProjectSession | null;
   recents: RecentProject[];
 }
+export interface FitReading {
+  kind: "overlap" | "gap" | "contact";
+  gap_mm: number;
+  overlap_mm3: number;
+}
+export interface FitPair extends FitReading {
+  id: string;
+  before?: FitReading;
+  points: [Vector, Vector] | null;
+  bounds: [Vector, Vector] | null;
+}
+export interface FitProbe {
+  track?: string;
+  baselineRevision?: string;
+  baselineEnvelopeIds?: string[];
+  revision: string;
+  author: string;
+  ids: string[];
+  envelope_ids: string[];
+  samples: { offset: Vector; pairs: FitPair[] }[];
+  worst: number;
+  index: number;
+}
+
 export interface AgentControlState {
   follow: boolean;
+  followAuthor: string | null;
   blockedUntil: number;
 }
 export interface AgentActivityEntry {
@@ -302,7 +327,15 @@ export interface AgentActivityEntry {
   point: Vector | null;
   time: number;
 }
+export interface AgentState {
+  colorIndex: number;
+  author: string;
+  activity: AgentActivityEntry | null;
+  focus: AgentFocusState | null;
+  prompt: FeedbackPromptState | null;
+}
 export interface AgentCursorState {
+  colorIndex: number;
   author: string;
   label: string;
   anchor: Vector;
@@ -367,6 +400,7 @@ export interface FeedbackPromptState {
   createdAt: number;
 }
 export interface UserFeedbackEntry {
+  author: string;
   id: number;
   vote: "up" | "down";
   note: string;
@@ -385,19 +419,9 @@ export type AppEvent =
   | { type: "slice"; job: SliceJob; sessionId?: string }
   | { type: "launcher"; state: LauncherState }
   | { type: "open-project"; choice?: ProjectChoice }
-  | { type: "agent-seen"; author: string; time: number; sessionId?: string }
+  | { type: "agents"; agents: AgentState[]; sessionId?: string }
   | ({ type: "agent-control"; sessionId?: string } & AgentControlState)
   | ({ type: "agent-activity"; sessionId?: string } & AgentActivityEntry)
-  | {
-      type: "agent-focus";
-      focus: AgentFocusState | null;
-      sessionId?: string;
-    }
-  | {
-      type: "feedback-prompt";
-      prompt: FeedbackPromptState | null;
-      sessionId?: string;
-    }
   | {
       type: "user-feedback";
       entry: UserFeedbackEntry;
@@ -424,6 +448,8 @@ declare global {
         manual?: boolean;
       }): Promise<void>;
       load(): Promise<{
+        agents?: AgentState[];
+        agentControl?: AgentControlState;
         scene: Snapshot | null;
         status: Status;
         projectDir: string | null;
@@ -465,9 +491,15 @@ declare global {
       slicerAction(method: string, params: object): Promise<any>;
       revealSlice(id: string): Promise<string>;
       copyMcpConfig(): Promise<{ copied: boolean }>;
-      setAgentFollow(enabled: boolean): Promise<AgentControlState>;
+      setAgentFollow(
+        enabled: boolean,
+        author?: string | null,
+      ): Promise<AgentControlState>;
+      dismissAgent(author: string): Promise<void>;
       takeOverAgent(): Promise<AgentControlState>;
       sendUserFeedback(payload: {
+        author: string;
+        promptId: number | null;
         vote: "up" | "down";
         note?: string;
         targetIds?: string[];

@@ -37,8 +37,9 @@ contextBridge.exposeInMainWorld("cadkit", {
     ipcRenderer.invoke("cadkit:slicer-action", method, params),
   revealSlice: (id) => ipcRenderer.invoke("cadkit:slicer-reveal", id),
   copyMcpConfig: () => ipcRenderer.invoke("cadkit:mcp-config"),
-  setAgentFollow: (enabled) =>
-    ipcRenderer.invoke("cadkit:agent-follow", enabled),
+  setAgentFollow: (enabled, author) =>
+    ipcRenderer.invoke("cadkit:agent-follow", enabled, author),
+  dismissAgent: (author) => ipcRenderer.invoke("cadkit:agent-dismiss", author),
   takeOverAgent: () => ipcRenderer.invoke("cadkit:agent-take-over"),
   sendUserFeedback: (payload) =>
     ipcRenderer.invoke("cadkit:user-feedback", payload),

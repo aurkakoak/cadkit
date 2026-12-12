@@ -11,9 +11,12 @@ export async function launchElectron(
   const record = (source: string, message: string) => {
     appendFileSync(log, `[${source}] ${message.trimEnd()}\n`);
   };
+  const env = { ...(options?.env ?? process.env) };
+  delete env.ELECTRON_RUN_AS_NODE;
   const app = await electron.launch({
     ...options,
-    args: electronTestArgs(options?.args ?? [], options?.env ?? process.env),
+    env,
+    args: electronTestArgs(options?.args ?? [], env),
   });
   // Surface renderer/GPU startup errors instead of reporting only a later
   // timeout waiting for the ready label on an empty page.

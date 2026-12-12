@@ -11,7 +11,7 @@ desktop runtime also provides this client using its existing Node dependencies:
 
 ```sh
 node /resolved/cadkit/desktop/electron/mcp-client.mjs \
-  --project-dir /resolved/consumer --project my_cad.project:PROJECT doctor
+  --project-dir /resolved/consumer --project my_cad.project:PROJECT --agent Mount doctor
 ```
 
 Resolve these paths from the consumer configuration. The client also accepts
@@ -23,6 +23,8 @@ plug configuration.
 | --- | --- |
 | Tools unregistered | Use the documented helper or standard client. Use the app's plug configuration for a persistent connection; a helper needs no global settings change. |
 | Helper fails resolving Python/packages before MCP starts | Check the selected runtime paths and Python with the consumer's resolver/doctor. Use the standard client from that runtime to avoid incidental dependency sync. Repair missing dependencies through [setup](install.md), without implicitly substituting a registry package or stale trial. |
+| Consumer helper stops at `uv run --locked` | If the configured desktop source is known, call its Node client above directly. Keep the consumer lockfile intact. `tools` tests the server, `doctor` tests the actual project. |
+| Linux packaged MCP reports a missing display | Copy the current plug configuration, including `--ozone-platform=headless` and `--disable-gpu` before `--mcp`. Keep `ELECTRON_RUN_AS_NODE` unset or empty for the packaged executable. |
 | App absent, `ENOENT`, connection refused | Check the exact directory, worktree and import reference. Launch that target with the consumer command, wait for its build, then retry. A different open project does not satisfy the connection. |
 | `EPERM`, `EACCES`, socket access denied | Use the host's permission mechanism for local app/socket access. Keep IPC permissions private; do not delete a live socket. |
 | Build running, failed or unavailable | Read the build error and selected worker Python. Fix routine source/import/runtime errors within scope and wait for a successful build. A failed rebuild can leave old geometry visible. |

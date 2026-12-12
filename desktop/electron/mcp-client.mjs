@@ -3,6 +3,7 @@
 // Uses the desktop's existing SDK; never invokes Python or installs packages.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
@@ -13,9 +14,13 @@ const option = (name, fallback) => {
   if (!args[index + 1]) throw new Error(`Missing value for ${name}`);
   return args.splice(index, 2)[1];
 };
-const agent = option("--agent", process.env.CADKIT_AGENT_NAME || "");
+const thread = process.env.T3CODE_THREAD_ID || process.env.CODEX_THREAD_ID;
+const fallback = thread
+  ? "agent " + createHash("sha256").update(thread).digest("hex").slice(0, 6)
+  : "cadkit-command";
+const agent = option("--agent", process.env.CADKIT_AGENT_NAME || fallback);
 const client = new Client({
-  name: agent || "cadkit-command",
+  name: agent,
   version: "1.0.0",
 });
 let target;
@@ -42,7 +47,11 @@ try {
         "--project",
         reference,
       ],
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      env: {
+        ...process.env,
+        CADKIT_AGENT_NAME: agent,
+        ELECTRON_RUN_AS_NODE: "1",
+      },
       stderr: "inherit",
     }),
   );
@@ -51,7 +60,7 @@ try {
       ? await client.listTools()
       : await client.callTool({
           name: name === "doctor" ? "get_state" : name,
-          arguments: params,
+          arguments: name === "doctor" ? { summary: true } : params,
         });
   if (result.isError)
     throw new Error(
@@ -68,6 +77,8 @@ try {
           connected: true,
           projectDir: state.projectDir,
           reference: state.reference,
+          python: state.python,
+          agent: state.agent?.author,
           status: state.status,
           revision: state.revision,
           tools: (await client.listTools()).tools.map((t) => t.name),

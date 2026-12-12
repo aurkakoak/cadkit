@@ -15,7 +15,12 @@ with attached notes, measurements and useful views. Chat can summarise decisions
 This is a preference, not a tool quota; use other analysis or artifacts when they
 better answer the task. Discussing a possible edit does not authorise implementing it.
 
-Read the module needed for the task; combine them when the work crosses boundaries:
+When working in the open app, read [Shared review](references/interaction.md)
+before a multi-step edit. Keep a stable agent name, show the target while
+editing, check for feedback and verify the rendered revision. Check available
+tools first when the project pins an older release.
+
+Read the relevant modules when work crosses boundaries.
 
 | Task | Reference |
 | --- | --- |

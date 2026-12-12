@@ -116,7 +116,18 @@ test("automatic rebuild diff, Changed filter, instant Before/After, Ghost overla
     expect(state1.diff).toBeNull();
 
     // Edit project.py on disk to trigger automatic live rebuild.
+    const current = await call("wait_for_build");
+    expect(current).toMatchObject({ ready: true, revision: state1.revision });
+    const unchanged = await call("wait_for_build", {
+      afterRevision: state1.revision,
+      waitSeconds: 0,
+    });
+    expect(unchanged).toMatchObject({ ready: false, timedOut: true });
+    const next = call("wait_for_build", { afterRevision: state1.revision });
     await writeFile(projectFile, UPDATED_PROJECT);
+    const built = await next;
+    expect(built.ready).toBe(true);
+    expect(built.revision).not.toBe(state1.revision);
     await expect(page.getByTestId("diff-filter-bar")).toBeVisible({
       timeout: 30000,
     });
@@ -144,7 +155,7 @@ test("automatic rebuild diff, Changed filter, instant Before/After, Ghost overla
 
     // Instant Before <-> After toggle without rebuilding.
     const state2 = await call("get_state");
-    expect(state2.revision).not.toBe(state1.revision);
+    expect(state2.revision).toBe(built.revision);
     expect(state2.diff.summary).toBe("1 modified, 1 added, 1 removed");
     expect(state2.compare.available).toBe(true);
     expect(state2.compare.mode).toBe("off");
@@ -189,6 +200,12 @@ test("automatic rebuild diff, Changed filter, instant Before/After, Ghost overla
       "aria-pressed",
       "true",
     );
+    const fit = { track: "Lid", ids: ["/fixture/base", "/fixture/cap"] };
+    const original = await call("probe_fit", {
+      revision: state2.revision,
+      ...fit,
+    });
+    expect(original.samples[0].pairs[0].gap_mm).toBeCloseTo(3);
     await writeFile(projectFile, THIRD_PROJECT);
     await expect
       .poll(async () => (await call("get_state")).revision, { timeout: 30000 })
@@ -198,6 +215,26 @@ test("automatic rebuild diff, Changed filter, instant Before/After, Ghost overla
     expect(state3.compare.baselineRevision).toBe(state1.revision);
     expect(state3.diff.removed).toContain("/fixture/old");
 
+    const changed = await call("probe_fit", {
+      revision: state3.revision,
+      ...fit,
+      show: true,
+    });
+    expect(changed.baselineRevision).toBe(state2.revision);
+    const pair = changed.samples[0].pairs[0];
+    expect(pair.gap_mm).toBeCloseTo(5);
+    expect(pair.before.gap_mm).toBeCloseTo(3);
+    await expect(page.getByTestId("fit-panel")).toContainText(
+      "Before · Gap · 3 mm",
+    );
+    const failure = call("wait_for_build", { afterRevision: state3.revision });
+    await writeFile(projectFile, 'raise ValueError("Expected failed build")');
+    expect(await failure).toMatchObject({
+      ready: false,
+      timedOut: false,
+      revision: state3.revision,
+      status: { phase: "error" },
+    });
     expect(errors).toEqual([]);
   } finally {
     await client.close().catch(() => {});

@@ -50,6 +50,7 @@ import type {
   Snapshot,
   Theme,
   Measurement,
+  FitProbe,
   Annotation,
   AgentCursorState,
   ClipState,
@@ -67,6 +68,7 @@ import { displaySnapshot } from "./mechanics";
 import { SectionView } from "./SectionView";
 import { ClipPanel } from "./ClipPanel";
 import { MotionPanel } from "./MotionPanel";
+import { FitPanel, fitOverlay } from "./FitPanel";
 import { MeasureHud } from "./MeasureHud";
 import {
   activeThreeClipPlanes,
@@ -84,6 +86,8 @@ import type { SectionView as Drawing } from "./types";
 import { guideCamera, type GuidePresentation } from "./guides";
 
 interface Props {
+  fitProbe: FitProbe | null;
+  onFitSample: (index: number | null) => void;
   guide?: GuidePresentation | null;
   sectionView: Drawing | null;
   onCloseSection: () => void;
@@ -99,7 +103,7 @@ interface Props {
   onMeasureToggle?: () => void;
   onChangePair?: (next: string[]) => void;
   annotations: Annotation[];
-  agentCursor?: AgentCursorState | null;
+  agentCursors?: AgentCursorState[];
   hideAgentOverlay?: boolean;
   clip?: ClipState;
   onClipChange?: (next: ClipState) => void;
@@ -148,7 +152,7 @@ export function Viewport(props: Props) {
   const generation = useRef<number | undefined>(undefined);
   const label = useRef<HTMLDivElement>(null);
   const annotationApi = useRef<AnnotationOverlayApi | null>(null);
-  const agentCursorApi = useRef<AgentCursorOverlayApi | null>(null);
+  const agentCursorApis = useRef(new Map<string, AgentCursorOverlayApi>());
   const focusAnim = useRef<number>(0);
   const latest = useRef(props);
   latest.current = props;
@@ -878,11 +882,15 @@ export function Viewport(props: Props) {
         host.current.clientWidth,
         host.current.clientHeight,
       );
-      agentCursorApi.current?.update(
-        viewer.camera.camera,
-        host.current.clientWidth,
-        host.current.clientHeight,
-      );
+      const labels: DOMRect[] = [];
+      for (const api of agentCursorApis.current.values()) {
+        api.update(
+          viewer.camera.camera,
+          host.current.clientWidth,
+          host.current.clientHeight,
+          labels,
+        );
+      }
     };
     // CAD mode renders on demand; adding our overlay must request a frame.
     viewer.update(true);
@@ -911,6 +919,19 @@ export function Viewport(props: Props) {
     props.theme,
     ready,
   ]);
+
+  useEffect(() => {
+    const viewer = instance.current;
+    const probe = props.fitProbe;
+    if (!viewer || !ready || !probe) return;
+    const overlay = fitOverlay(probe, viewer.nestedGroup.groups, props.hidden);
+    viewer.scene.add(overlay.group);
+    viewer.update(true);
+    return () => {
+      overlay.dispose();
+      if (viewer.ready && instance.current === viewer) viewer.update(true);
+    };
+  }, [props.fitProbe, props.hidden, ready]);
 
   const decodedGhost = useMemo(
     () =>
@@ -1336,15 +1357,21 @@ export function Viewport(props: Props) {
         onDelete={props.onDeleteAnnotation}
         onMove={props.onMoveAnnotation}
       />
-      <AgentCursorOverlay
-        cursor={props.agentCursor ?? null}
-        hidden={Boolean(props.hideAgentOverlay)}
-        api={agentCursorApi}
-        onLayout={() => instance.current?.update(true)}
-      />
+      {!props.hideAgentOverlay &&
+        props.agentCursors?.map((cursor) => (
+          <AgentCursorOverlay
+            key={cursor.author}
+            cursor={cursor}
+            apis={agentCursorApis.current}
+            onLayout={() => instance.current?.update(true)}
+          />
+        ))}
       <div ref={label} className="dimension-label">
         {props.measurement?.minimum_mm.toFixed(3)} <span>mm</span>
       </div>
+      {props.fitProbe && (
+        <FitPanel probe={props.fitProbe} onSample={props.onFitSample} />
+      )}
       <div className="viewport-caption">
         ORTHOGRAPHIC <span> Z UP</span>
       </div>

@@ -49,6 +49,10 @@ cadkit-slice-build = "cadkit.slice_build:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.pytest.ini_options]
+# Local desktop bundles and archived releases include their own test suites.
+testpaths = ["tests"]
+
 [tool.setuptools.package-data]
 "cadkit._vendor.cq_warehouse" = ["*.csv", "LICENSE", "README.md"]
 

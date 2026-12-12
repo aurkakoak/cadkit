@@ -253,3 +253,62 @@ def test_component_geometry_hash_tracks_geometry_edits():
     )
     assert a["volume_mm3"] == pytest.approx(moved_hole["volume_mm3"], rel=1e-3)
     assert a["geometry_hash"] != moved_hole["geometry_hash"]
+
+
+def test_fit_probe_reports_sampled_contact_overlap_and_return_to_clearance():
+    session = Session(fixture_project())
+    ids = [c["id"] for c in session.scene()["components"]]
+    result = session.probe_fit(session.revision, ids, travel=[30, 0, 0], steps=6)
+    samples = result["samples"]
+    assert [sample["pairs"][0]["kind"] for sample in samples] == [
+        "gap", "contact", "overlap", "overlap", "overlap", "contact", "gap"
+    ]
+    assert samples[0]["pairs"][0]["gap_mm"] == pytest.approx(5)
+    assert samples[1]["pairs"][0]["overlap_mm3"] == 0
+    assert result["worst"] == 3
+    pair = samples[3]["pairs"][0]
+    assert pair["overlap_mm3"] == pytest.approx(1000)
+    assert pair["bounds"][0] == pytest.approx([10, -5, -5])
+    assert samples[6]["offset"] == [30, 0, 0]
+    assert session.measure(session.revision, ids)["minimum_mm"] == pytest.approx(5)
+    assert len(session.probe_fit(session.revision, ids)["samples"]) == 1
+    with pytest.raises(ValueError, match="older"):
+        session.probe_fit("stale", ids)
+    with pytest.raises(ValueError, match="distinct"):
+        session.probe_fit(session.revision, [ids[0], ids[0]])
+    with pytest.raises(ValueError, match="steps"):
+        session.probe_fit(session.revision, ids, travel=[10, 0, 0], steps=100)
+
+
+def test_fit_probe_scans_obstacles_and_marks_envelopes():
+    cube = cq.Workplane("XY").box(10, 10, 10).val()
+    nodes = (Component("a", cube, "fixture"),
+             Component("b", cube.translate((20, 0, 0)), "fixture"),
+             Component("c", cube.translate((8, 0, 0)), "fixture", metadata={"representation": "envelope"}))
+    session = Session(Project("fixture", (), lambda: nodes))
+    ids = [c["id"] for c in session.scene()["components"]]
+    result = session.probe_fit(session.revision, ids)
+    assert result["envelope_ids"] == [ids[2]]
+    pairs = result["samples"][0]["pairs"]
+    assert pairs[0]["id"] == ids[2]
+    assert pairs[0]["overlap_mm3"] == pytest.approx(200)
+    assert pairs[1]["gap_mm"] == pytest.approx(10)
+    meshed = Session(fixture_project(mesh_second=True))
+    ids = [c["id"] for c in meshed.scene()["components"]]
+    with pytest.raises(ValueError, match="native"):
+        meshed.probe_fit(meshed.revision, ids)
+
+
+def test_fit_probe_distinguishes_a_bore_from_solid_containment():
+    bush = cq.Workplane("XY").circle(11).circle(5).extrude(8).val()
+    pin = cq.Workplane("XY").circle(2).extrude(4).val().translate((0, 0, 2))
+    nodes = (Component("pin", pin, "fixture"), Component("bush", bush, "fixture"))
+    session = Session(Project("fixture", (), lambda: nodes))
+    ids = [c["id"] for c in session.scene()["components"]]
+    result = session.probe_fit(session.revision, ids, travel=[8, 0, 0], steps=8)
+    readings = [sample["pairs"][0] for sample in result["samples"]]
+    assert readings[0]["kind"] == "gap"
+    assert readings[0]["gap_mm"] == pytest.approx(3)
+    assert readings[3]["kind"] == "contact"
+    assert readings[-1]["kind"] == "overlap"
+    assert readings[-1]["overlap_mm3"] == pytest.approx(pin.Volume())

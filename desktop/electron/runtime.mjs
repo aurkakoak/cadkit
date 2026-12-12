@@ -11,6 +11,27 @@ export function argument(argv, name, fallback) {
   return value;
 }
 
+// Electron reads its launch mode before the MCP entry point runs. An agent
+// host may itself be Electron and may start a subprocess without a display.
+export function packagedMcpOptions(
+  { projectDir, reference },
+  platform = process.platform,
+) {
+  return {
+    env: { ELECTRON_RUN_AS_NODE: "" },
+    args: [
+      ...(platform === "linux"
+        ? ["--ozone-platform=headless", "--disable-gpu"]
+        : []),
+      "--mcp",
+      "--project-dir",
+      projectDir,
+      "--project",
+      reference,
+    ],
+  };
+}
+
 export function pythonExecutable(directory, platform = process.platform) {
   return path.join(
     directory,

@@ -11,6 +11,7 @@ import path from "node:path";
 import test from "node:test";
 import {
   argument,
+  packagedMcpOptions,
   pythonExecutable,
   resolveRuntime,
 } from "../electron/runtime.mjs";
@@ -145,4 +146,23 @@ test("explicit references normalize omitted attributes without changing import r
   });
   assert.equal(runtime.projectDir, options.cwd);
   assert.equal(runtime.reference, "model.project:PROJECT");
+});
+
+test("packaged MCP uses Electron mode even from an Electron host and needs no Linux display", () => {
+  const target = { projectDir: "/project dir", reference: "model:PROJECT" };
+  const linux = packagedMcpOptions(target, "linux");
+  assert.equal(linux.env.ELECTRON_RUN_AS_NODE, "");
+  const targetArgs = [
+    "--mcp",
+    "--project-dir",
+    target.projectDir,
+    "--project",
+    target.reference,
+  ];
+  assert.deepEqual(linux.args, [
+    "--ozone-platform=headless",
+    "--disable-gpu",
+    ...targetArgs,
+  ]);
+  assert.deepEqual(packagedMcpOptions(target, "darwin").args, targetArgs);
 });
