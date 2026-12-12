@@ -77,6 +77,16 @@ def test_fresh_cache_reuses_native_bodies_and_retains_placement(inputs):
     assert len(list(inputs[1].glob('*.zip'))) == 1
 
 
+def test_cached_curves_do_not_appear_as_design_changes(inputs):
+    model = project(lambda: cq.Solid.makeCylinder(3, 9))
+    _, cold, _ = run(inputs, model)
+    cache, warm, _ = run(inputs, model)
+    assert cache.stats['hits'] == 1
+    assert [c['geometry_hash'] for c in warm['components']] == [
+        c['geometry_hash'] for c in cold['components']
+    ]
+
+
 @pytest.mark.parametrize('change', ['edit', 'add', 'delete', 'environment', 'runtime', 'variant', 'dependency'])
 def test_inputs_invalidate_cache_by_content(inputs, monkeypatch, change):
     source, _ = inputs
