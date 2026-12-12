@@ -31,7 +31,10 @@ PROJECT = assembly.as_project(quantities={'block': 2})
 import sys, pathlib, time, json
 root = pathlib.Path(__file__).parent
 if '--output' not in sys.argv:
-    (root / 'opened.json').write_text(json.dumps(sys.argv[1:]))
+    # A second launch can overlap the test reading the previous invocation.
+    pending = root / 'opened.tmp'
+    pending.write_text(json.dumps(sys.argv[1:]))
+    pending.replace(root / 'opened.json')
     sys.exit(0)
 if (root / 'fail').exists():
     print('intentional slicer failure', flush=True)
